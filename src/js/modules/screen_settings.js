@@ -167,6 +167,13 @@ module.exports = {
 				<h1>Metin2 Static Asset Export (experimental)</h1>
 				<p>On modern M2/WMO OBJ export, create additional .metin2.obj and original collision files in centimetres, Z-up. WMO doodads are optional; liquids are excluded. Split WMO groups and posed/equipped M2 models are not supported. Existing Metin2 outputs are never overwritten.</p>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2StaticExport"/><span>Enable Metin2 profile</span></label>
+				<p>Named export profiles</p>
+				<select v-model="$core.view.configEdit.metin2SelectedProfile"><option value="">Select profile</option><option v-for="p in $core.view.configEdit.metin2Profiles" :key="p.name" :value="p.name">{{ p.name }}</option></select>
+				<button @click="metin2_load_profile" :disabled="!$core.view.configEdit.metin2SelectedProfile">Load</button>
+				<button @click="metin2_delete_profile" :disabled="!$core.view.configEdit.metin2SelectedProfile">Delete</button>
+				<input type="text" v-model="$core.view.configEdit.metin2ProfileName" placeholder="New profile name"/>
+				<button @click="metin2_save_profile">Save current as new profile</button>
+				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2WritePreview"/><span>Write offline 3D collision preview (.html)</span></label>
 				<p>Scale (target cm per source unit; 90 is a provisional reference, not a measured constant)</p>
 				<input type="number" min="0.0001" max="100000" step="any" v-model.number="$core.view.configEdit.metin2Scale"/>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2IncludeDoodads"/><span>Bake selected WMO M2 doodads (render + collision)</span></label>
@@ -421,6 +428,21 @@ module.exports = {
 	},
 
 	methods: {
+		metin2_save_profile() {
+			try {
+				const cfg=this.$core.view.configEdit;
+				cfg.metin2Profiles=require('../3D/exporters/Metin2Profiles').saveProfile(cfg,cfg.metin2ProfileName);
+				cfg.metin2SelectedProfile=cfg.metin2Profiles.at(-1).name;
+				cfg.metin2ProfileName='';
+			} catch(e) { this.$core.setToast('error',e.message); }
+		},
+		metin2_load_profile() {
+			try { const cfg=this.$core.view.configEdit; Object.assign(cfg,require('../3D/exporters/Metin2Profiles').loadProfile(cfg,cfg.metin2SelectedProfile)); }
+			catch(e) { this.$core.setToast('error',e.message); }
+		},
+		metin2_delete_profile() {
+			const cfg=this.$core.view.configEdit; cfg.metin2Profiles=require('../3D/exporters/Metin2Profiles').deleteProfile(cfg,cfg.metin2SelectedProfile);cfg.metin2SelectedProfile='';
+		},
 		handle_cache_clear(event) {
 			if (!event.target.classList.contains('disabled'))
 				this.$core.events.emit('click-cache-clear');

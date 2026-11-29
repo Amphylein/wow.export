@@ -1,0 +1,16 @@
+const assert=require('node:assert/strict');
+const {previewGeometry,previewHtml}=require('../src/js/3D/exporters/Metin2Preview');
+const {saveProfile,loadProfile,deleteProfile}=require('../src/js/3D/exporters/Metin2Profiles');
+const obj='v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1//1 2//2 3//3\n';
+assert.deepEqual(previewGeometry(obj),{vertices:[0,0,0,1,0,0,0,1,0],triangles:[0,1,2]});
+assert.throws(()=>previewGeometry('v 0 0 0\nf 1 2 3\n'),/Invalid preview face/);
+const html=previewHtml(obj,obj,[1,1,0]);
+assert.ok(html.includes('webgl2')&&html.includes('Original collision'));
+assert.ok(!html.includes('https://'));
+const cfg={metin2Scale:90,metin2Pivot:'bottom',metin2GeneratorPath:'local-secret'};
+cfg.metin2Profiles=saveProfile(cfg,'Metin2');
+assert.equal(loadProfile(cfg,'Metin2').metin2Scale,90);
+assert.equal(loadProfile(cfg,'Metin2').metin2GeneratorPath,undefined);
+assert.throws(()=>saveProfile(cfg,'Metin2'),/already exists/);
+assert.equal(deleteProfile(cfg,'Metin2').length,0);
+console.log('8 preview/profile assertions passed');

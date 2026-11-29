@@ -9,6 +9,7 @@ const { execFile } = require('child_process');
 const { promisify } = require('util');
 const run = promisify(execFile);
 const { measureVertices } = require('./Metin2Measurements');
+const { previewHtml } = require('./Metin2Preview');
 
 function checkMesh(verts,indices,label) {
  if(!verts || !indices || verts.length%3 || indices.length%3) throw new Error(label+': missing or malformed triangle data');
@@ -175,6 +176,8 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  const directory = path.dirname(output);
  const names = [stem+'.obj', stem+'.collision.json'];
  if(materials?.length)names.push(stem+'.mtl');
+ const writePreview=config.metin2WritePreview===true;
+ if(writePreview)names.push(stem+'.preview.html');
  if (collision.triangles) names.push(stem+'.phys.obj');
  const useGenerator = config.metin2WriteAmphycol !== false && collision.triangles > 0;
  if (useGenerator) names.push(stem+'.amphycol', stem+'.generator.json');
@@ -191,6 +194,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  const published = [];
  try {
   await fsp.writeFile(path.join(temporary,stem+'.obj'),render,'utf8');
+  if(writePreview)await fsp.writeFile(path.join(temporary,stem+'.preview.html'),previewHtml(render,collision.text,targetDimensionsCm),'utf8');
   if(materials?.length)await fsp.writeFile(path.join(temporary,stem+'.mtl'),materials.map(m=>'newmtl '+safeLine(m.name)+'\nillum 1\nmap_Kd '+safeLine(m.file)+'\n').join('\n'),'utf8');
   if(collision.triangles)await fsp.writeFile(path.join(temporary,stem+'.phys.obj'),collision.text,'utf8');
   let validation = 'not-run';
