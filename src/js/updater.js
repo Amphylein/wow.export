@@ -19,7 +19,12 @@ let updateManifest;
  * Check if there are any available updates.
  * Returns a Promise that resolves to true if an update is available.
  */
+const ENABLE_OFFICIAL_UPDATES = false; // This fork is updated through Git and rebuilt locally.
 const checkForUpdates = async () => {
+	if (!ENABLE_OFFICIAL_UPDATES) {
+		log.write('Official updates disabled for the Metin2 fork; update via Git.');
+		return false;
+	}
 	try {
 		const localManifest = nw.App.manifest;
 		const manifestURL = util.format(core.view.config.updateURL, localManifest.flavour) + 'update.json';

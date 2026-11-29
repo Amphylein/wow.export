@@ -197,7 +197,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}) {
    cancel();
    // No shell expansion; all paths are distinct arguments. Exact mode only.
    try {
-    await run(executable,['exact',path.join(temporary,stem+'.phys.obj'),target,report],{windowsHide:true,timeout:600000,maxBuffer:1024*1024});
+    await run(executable,['exact',path.join(temporary,stem+'.phys.obj'),target,report,'0.01'],{windowsHide:true,timeout:600000,maxBuffer:1024*1024});
    }catch(e){throw new Error('AMPHYCOL generator failed: '+String(e.stderr||e.message).slice(0,2000));}
    cancel();
    const generated = JSON.parse(await fsp.readFile(report,'utf8'));
@@ -223,7 +223,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}) {
   const report={version:1,source:metadata,units:'centimetres',axis:'Z-up',scale:t.scale,
    rotationDegreesXYZ:t.angles,pivotMode:t.pivotMode,pivotBeforeRebaseCm:t.pivot,
    renderBoundsCm:t.boundsCm,collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
-   amphycolWritten:useGenerator,validation,
+   amphycolWritten:useGenerator,validation,geometryBudgetCm:useGenerator?0.01:null,
    groups:parts.map(({vertices,indices,...rest})=>({...rest,selectedTriangles:indices.length/3})),
    warnings:['Static geometry only; no skinning or animation export in this profile.',
     'Original selected triangles, not proof of WoW/Metin2 movement equivalence.',

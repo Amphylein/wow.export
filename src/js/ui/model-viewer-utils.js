@@ -396,6 +396,8 @@ const export_model = async (options) => {
 					await export_paths?.writeLine('M2_' + format + ':' + final_export_path);
 				}
 			} else if (model_type === MODEL_TYPE_M3) {
+				if (format === 'OBJ' && core.view.config.metin2StaticExport)
+					throw new Error('Metin2 profile currently supports M2 and WMO only; disable it for M3');
 				const exporter = new M3Exporter(data, variant_textures, file_data_id);
 
 				if (format === 'OBJ') {
