@@ -165,10 +165,11 @@ module.exports = {
 			</div>
 			<div>
 				<h1>Metin2 Static Asset Export (experimental)</h1>
-				<p>On modern M2/WMO OBJ export, create additional .metin2.obj and original collision files in centimetres, Z-up. WMO doodads and liquids are excluded. Split WMO groups and posed/equipped M2 models are not supported. Existing Metin2 outputs are never overwritten.</p>
+				<p>On modern M2/WMO OBJ export, create additional .metin2.obj and original collision files in centimetres, Z-up. WMO doodads are optional; liquids are excluded. Split WMO groups and posed/equipped M2 models are not supported. Existing Metin2 outputs are never overwritten.</p>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2StaticExport"/><span>Enable Metin2 profile</span></label>
-				<p>Scale (target cm per source unit; calibrate, do not assume 35)</p>
+				<p>Scale (target cm per source unit; 90 is a provisional reference, not a measured constant)</p>
 				<input type="number" min="0.0001" max="100000" step="any" v-model.number="$core.view.configEdit.metin2Scale"/>
+				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2IncludeDoodads"/><span>Bake selected WMO M2 doodads (render + collision)</span></label>
 				<p>Scale calibration: enter the measured height of a source reference model and a target reference in cm. Apply only after confirming both use their native units.</p>
 				<label>Source model height</label>
 				<input type="number" min="0.000001" step="any" v-model.number="$core.view.configEdit.metin2CalibrationSourceHeight"/>

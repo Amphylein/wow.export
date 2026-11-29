@@ -387,14 +387,30 @@ const WMOChunkHandlers = {
 		}
 	},
 
-	// Newer geometry chunks are not interpreted by the current OBJ renderer.
-	// The Metin2 profile must refuse them rather than claim complete collision.
-	0x4D505932: function() { this.metin2UnsupportedCollisionChunks = true; }, // MPY2
-	0x4D4F5658: function() { this.metin2UnsupportedCollisionChunks = true; }, // MOVX
+	// MPY2/MOVX: modern 16-bit material/flags and 32-bit triangle indices.
+	0x4D505932: function(data, chunkSize) {
+		if (chunkSize % 4) throw new Error('Malformed MPY2');
+		this.materialInfo32 = [];
+		for (let i = 0; i < chunkSize / 4; i++)
+			this.materialInfo32.push({flags: data.readUInt16LE(), materialID: data.readUInt16LE()});
+		this.materialInfo = this.materialInfo32;
+	},
+	0x4D4F5658: function(data, chunkSize) {
+		if (chunkSize % 12) throw new Error('Malformed MOVX');
+		this.indices32 = data.readUInt32LE(chunkSize / 4);
+		this.indices = this.indices32;
+	},
+	// MODR: indices into root MODD instances.
+	0x4D4F4452: function(data, chunkSize) {
+		if (chunkSize % 2) throw new Error('Malformed MODR');
+		this.doodadReferences = data.readUInt16LE(chunkSize / 2);
+	},
 
 	// MOVI (indices) [WMO Group]
 	0x4D4F5649: function(data, chunkSize) {
-		this.indices = data.readUInt16LE(chunkSize / 2);
+		if (chunkSize % 6) throw new Error('Malformed MOVI');
+		const indices = data.readUInt16LE(chunkSize / 2);
+		if (!this.indices32) this.indices = indices;
 	},
 
 	// MOVT (vertices) [WMO Group]
@@ -457,8 +473,10 @@ const WMOChunkHandlers = {
 
 	// MOPY (Material Info) [WMO Group]
 	0x4D4F5059: function(data, chunkSize) {
+		if (chunkSize % 2) throw new Error('Malformed MOPY');
 		const count = chunkSize / 2;
-		const materialInfo = this.materialInfo = new Array(count);
+		const materialInfo = new Array(count);
+		if (!this.materialInfo32) this.materialInfo = materialInfo;
 
 		for (let i = 0; i < count; i++)
 			materialInfo[i] = { flags: data.readUInt8(), materialID: data.readUInt8() };

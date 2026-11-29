@@ -13,6 +13,7 @@ const BLPFile = require('../../casc/blp');
 const WMOLoader = require('../loaders/WMOLoader');
 const OBJWriter = require('../writers/OBJWriter');
 const Metin2Export = require('./Metin2Export');
+const Metin2Doodads = require('./Metin2Doodads');
 const MTLWriter = require('../writers/MTLWriter');
 const STLWriter = require('../writers/STLWriter');
 const CSVWriter = require('../writers/CSVWriter');
@@ -646,15 +647,55 @@ class WMOExporter {
 		fileManifest?.push({ type: 'MTL', fileDataID: this.wmo.fileDataID, file: mtl.out });
 
 		if (metin2Profile) {
-			const parts = [];
+			const parts = [], collisionGroups = [];
 			for (let i = 0; i < wmo.groupCount; i++) {
 				if (helper.isCancelled()) return;
 				if (mask && !mask.has(i)) continue;
 				const group = await wmo.getGroup(i);
-				parts.push(Metin2Export.wmoCollision(group, i, wmo.groupNames?.[group.nameOfs]));
+				const part = Metin2Export.wmoCollision(group, i, wmo.groupNames?.[group.nameOfs]);
+				parts.push(part);
+				if (!part.skipped) collisionGroups.push(group);
 			}
-			const files = await Metin2Export.exportStatic(out, obj, parts, config, helper,
-				{ type: 'WMO', fileDataID: wmo.fileDataID, warnings: ['Root/group geometry only: doodad instances, liquids, and placement CSV are not included or transformed. Do not mix ordinary placement CSV with the Metin2 copy.'] });
+			const render = Metin2Doodads.cloneRender(obj);
+			const materials = mtl.materials.slice();
+			const instanceReport = [];
+			if (config.metin2IncludeDoodads) {
+				const selected = Metin2Doodads.selectedInstances(wmo, doodadSetMask, collisionGroups);
+				const cache = new Map();
+				for (const i of selected) {
+					if (helper.isCancelled()) return;
+					const instance = wmo.doodads[i];
+					const id = wmo.fileDataIDs ? wmo.fileDataIDs[instance.offset] : listfile.getByFilename(wmo.doodadNames[instance.offset]);
+					if (!id) throw new Error('Missing doodad file ID for instance '+i);
+					if (!cache.has(id)) {
+						const data = await casc.getFile(id);
+						const magic = data.readUInt32LE(); data.seek(0);
+						if (magic !== constants.MAGIC.MD21) throw new Error('Unsupported doodad format: '+id);
+						const exporter = new M2Exporter(data, [], id);
+						await exporter.m2.load();
+						const skin = await exporter.m2.getSkin(0);
+						const localMTL = new MTLWriter(mtl.out);
+						const textures = await exporter.exportTextures(path.dirname(out), false, localMTL, helper);
+						if (helper.isCancelled()) return;
+						const rename = new Map();
+						for (const material of localMTL.materials) {
+							const name = 'doodad_'+id+'_'+material.name;
+							rename.set(material.name,name);
+							materials.push({name,file:material.file});
+						}
+						cache.set(id,{m2:exporter.m2,skin,materialFor:k=>{
+							const unit=skin.textureUnits.find(t=>t.skinSectionIndex===k);
+							const texture=unit?exporter.m2.textures[exporter.m2.textureCombos[unit.textureComboIndex]]:null;
+							return rename.get(textures?.get(texture?.fileDataID)?.matName);
+						}});
+					}
+					const model=cache.get(id);
+					Metin2Doodads.appendDoodad(render,parts,model,instance,i,model.materialFor);
+					instanceReport.push({instanceIndex:i,fileDataID:id,position:instance.position,rotation:instance.rotation,scale:instance.scale});
+				}
+			}
+			const files = await Metin2Export.exportStatic(out, render, parts, config, helper,
+				{ type: 'WMO', fileDataID: wmo.fileDataID, doodadInstances:instanceReport, warnings: ['Selected M2 doodads are baked only when enabled and referenced by selected collision groups. Liquids and the ordinary placement CSV are not transformed. Do not mix the ordinary CSV with the baked Metin2 model.'] },materials);
 			for (const file of files) fileManifest?.push({ type: 'METIN2', fileDataID: wmo.fileDataID, file });
 		}
 

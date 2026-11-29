@@ -129,11 +129,11 @@ function wmoCollision(group,index,name) {
  if(!group.indices?.length && !group.vertices?.length)return {name:'WMO_'+index,vertices:[],indices:[],totalTriangles:0,excludedTriangles:0};
  checkMesh(group.vertices,group.indices,'WMO group '+index);
  if(!group.materialInfo||group.materialInfo.length!==group.indices.length/3)
-  throw new Error('WMO group '+index+': missing or mismatched MOPY face flags');
+  throw new Error('WMO group '+index+': missing or mismatched MOPY/MPY2 face flags');
  const indices=[],flagCounts={},sourceFaces=[];
  for(let i=0;i<group.materialInfo.length;i++){
   const m=group.materialInfo[i];
-  if(!m||!Number.isInteger(m.flags)||m.flags<0||m.flags>255||!Number.isInteger(m.materialID)||m.materialID<0||m.materialID>255)throw new Error('Invalid MOPY face '+i);
+  if(!m||!Number.isInteger(m.flags)||m.flags<0||m.flags>65535||!Number.isInteger(m.materialID)||m.materialID<0||m.materialID>65535)throw new Error('Invalid MOPY face '+i);
   if((m.flags&8)!==0||((m.flags&32)!==0&&(m.flags&4)===0)){
    indices.push(group.indices[i*3],group.indices[i*3+1],group.indices[i*3+2]);
    sourceFaces.push([i,m.flags,m.materialID]);
@@ -141,7 +141,7 @@ function wmoCollision(group,index,name) {
   flagCounts[m.flags]=(flagCounts[m.flags]||0)+1;
  }
  return {name:'WMO_'+index,vertices:group.vertices,indices,totalTriangles:group.indices.length/3,
-  excludedTriangles:group.indices.length/3-indices.length/3,flagCounts,sourceFaces};
+  excludedTriangles:group.indices.length/3-indices.length/3,flagCounts,sourceFaces,faceFormat:group.materialInfo32?'MPY2':'MOPY',indexFormat:group.indices32?'MOVX':'MOVI'};
 }
 
 function collisionObj(parts,t) {
@@ -162,17 +162,19 @@ function collisionObj(parts,t) {
 }
 
 // Optional external codec; no private code or binary is distributed here.
-async function exportStatic(out, obj, parts, config, helper, metadata = {}) {
+async function exportStatic(out, obj, parts, config, helper, metadata = {}, materials = null) {
  const selected = renderIndices(obj);
  const sourceMeasurement = measureVertices(obj.verts, selected, 'Y');
  const t = profileTransform(config, obj.verts, selected);
  const targetDimensionsCm = t.boundsCm.max.map((v,k)=>v-t.boundsCm.min[k]);
- const render = renderObj(obj, t);
+ const stemName=path.basename(out,path.extname(out))+'.metin2';
+ const render = renderObj(materials?.length?{...obj,mtl:stemName+'.mtl'}:obj, t);
  const collision = collisionObj(parts, t);
  const output = path.resolve(out);
  const stem = path.basename(output, path.extname(output)) + '.metin2';
  const directory = path.dirname(output);
  const names = [stem+'.obj', stem+'.collision.json'];
+ if(materials?.length)names.push(stem+'.mtl');
  if (collision.triangles) names.push(stem+'.phys.obj');
  const useGenerator = config.metin2WriteAmphycol !== false && collision.triangles > 0;
  if (useGenerator) names.push(stem+'.amphycol', stem+'.generator.json');
@@ -189,6 +191,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}) {
  const published = [];
  try {
   await fsp.writeFile(path.join(temporary,stem+'.obj'),render,'utf8');
+  if(materials?.length)await fsp.writeFile(path.join(temporary,stem+'.mtl'),materials.map(m=>'newmtl '+safeLine(m.name)+'\nillum 1\nmap_Kd '+safeLine(m.file)+'\n').join('\n'),'utf8');
   if(collision.triangles)await fsp.writeFile(path.join(temporary,stem+'.phys.obj'),collision.text,'utf8');
   let validation = 'not-run';
   if(useGenerator) {
