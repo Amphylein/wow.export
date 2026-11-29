@@ -650,8 +650,9 @@ class WMOExporter {
 			const parts = [], collisionGroups = [];
 			for (let i = 0; i < wmo.groupCount; i++) {
 				if (helper.isCancelled()) return;
-				if (mask && !mask.has(i)) continue;
+ 				// The viewer exposes only renderable groups. Preserve unlisted collision-only groups.
 				const group = await wmo.getGroup(i);
+				if (mask && !mask.has(i) && (groupMask.some(g=>g.groupIndex===i) || group.renderBatches?.length)) continue;
 				const part = Metin2Export.wmoCollision(group, i, wmo.groupNames?.[group.nameOfs]);
 				parts.push(part);
 				if (!part.skipped) collisionGroups.push(group);
@@ -660,7 +661,7 @@ class WMOExporter {
 			const materials = mtl.materials.slice();
 			const instanceReport = [];
 			if (config.metin2IncludeDoodads) {
-				const selected = Metin2Doodads.selectedInstances(wmo, doodadSetMask, collisionGroups);
+ 				const selected = Metin2Doodads.selectedInstances(wmo, doodadSetMask, collisionGroups);
 				const cache = new Map();
 				for (const i of selected) {
 					if (helper.isCancelled()) return;

@@ -62,7 +62,7 @@ function viewer(){
   for(let i=0;i<points.length;i++){const a=i%3;min[a]=Math.min(min[a],points[i]);max[a]=Math.max(max[a],points[i]);}
  }
  const center=min.map((x,i)=>(x+max[i])/2);
- const radius=Math.max(50,Math.hypot(...max.map((x,i)=>x-min[i]))/2);
+ const radius=Math.max(50,Math.hypot(...max.map((x,i)=>x-min[i]))/2,playtest?.floor?playtest.floor.extent/1.5:0);
  let yaw=-0.65,pitch=0.45,zoom=1,drag=null,pan=[0,0,0];
  let marker=null;
  function reference(){

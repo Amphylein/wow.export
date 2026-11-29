@@ -292,11 +292,12 @@ class WMORendererGL {
 				}
 
 				// index buffer (managed by vao.dispose())
-				const index_data = new Uint16Array(group.indices);
+				const index_data = group.indices32 ? new Uint32Array(group.indices) : new Uint16Array(group.indices);
 				const ebo = gl.createBuffer();
 				gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo);
 				gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, index_data, gl.STATIC_DRAW);
 				vao.ebo = ebo;
+				vao.index_type = index_data instanceof Uint32Array ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
 
 				// wireframe index buffer
 				vao.set_wireframe_index_buffer(VertexArray.triangles_to_lines(index_data));
@@ -582,9 +583,9 @@ class WMORendererGL {
 
 				// draw
 				if (wireframe)
-					gl.drawElements(gl.LINES, dc.count * 2, gl.UNSIGNED_SHORT, dc.start * 4);
+					gl.drawElements(gl.LINES, dc.count * 2, group.vao.index_type, dc.start * (group.vao.index_type === gl.UNSIGNED_INT ? 8 : 4));
 				else
-					gl.drawElements(gl.TRIANGLES, dc.count, gl.UNSIGNED_SHORT, dc.start * 2);
+					gl.drawElements(gl.TRIANGLES, dc.count, group.vao.index_type, dc.start * (group.vao.index_type === gl.UNSIGNED_INT ? 4 : 2));
 			}
 		}
 

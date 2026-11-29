@@ -1,0 +1,22 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const fs=require('node:fs/promises'),os=require('node:os'),path=require('node:path');
+const {execFile}=require('node:child_process'),{promisify}=require('node:util');
+const exec=promisify(execFile);
+const {GR2_SCRIPT}=require('../src/js/3D/exporters/Metin2NativeAdapters');
+test('bundled Python adapter matches documented CLI script',async()=>{
+ const source=await fs.readFile(path.join(__dirname,'../tools/obj-to-gr2.py'),'utf8');
+ assert.equal(source.replace(/\r\n/g,'\n'),GR2_SCRIPT.replace(/\r\n/g,'\n'));
+});
+test('optional real raw GR2 writer and geometry readback',{skip:!process.env.M2_GR2_WRITER_ROOT},async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'wow-metin2-gr2-'));
+ try{
+  const input=path.join(dir,'fixture.obj'),output=path.join(dir,'fixture.gr2'),materials=path.join(dir,'materials.json'),report=path.join(dir,'report.json');
+  await fs.writeFile(input,'v -70 0 0\nv 70 0 0\nv 0 0 180\nvn 0 -1 0\nvn 0 -1 0\nvn 0 -1 0\nvt 0 0\nvt 1 0\nvt 0.5 1\ng fixture\nusemtl stone\nf 1/1/1 2/2/2 3/3/3\n');
+  await fs.writeFile(materials,JSON.stringify([{name:'stone',gr2Texture:'d:/ymir work/assets/stone.dds',textureSize:[4,4]}]));
+  await exec(process.env.M2_PYTHON||(process.platform==='win32'?'python.exe':'python3'),[path.join(__dirname,'../tools/obj-to-gr2.py'),'--writer-root',process.env.M2_GR2_WRITER_ROOT,'--input',input,'--output',output,'--materials',materials,'--report',report],{timeout:120000});
+  const result=JSON.parse(await fs.readFile(report,'utf8'));
+  assert.equal(result.roundtripGeometry,'pass');assert.equal(result.sourceTriangles,1);assert.equal(result.outputTriangles,1);
+  assert.ok((await fs.stat(output)).size>128);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});

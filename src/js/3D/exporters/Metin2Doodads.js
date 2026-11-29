@@ -46,6 +46,7 @@ function selectedInstances(root,mask,groups){
  }
  // Respect actual group membership when present; don't claim missing refs.
  const refs=new Set();
+ if(chosen.size && !groups.some(g=>g.doodadReferences))throw new Error('Selected doodad sets lack MODR group references');
  for(const group of groups){
   if(!group.doodadReferences)continue;
   for(const n of group.doodadReferences){

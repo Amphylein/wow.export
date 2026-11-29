@@ -205,8 +205,8 @@ module.exports = {
 				<input type="text" v-model="$core.view.configEdit.metin2TexturePrefix" placeholder="Game texture prefix (optional) e.g. d:/ymir work/assets"/>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2AllowNonDDS"/><span>Allow non-DDS GR2 texture references (not recommended)</span></label>
 				<p>GR2 raw output has a geometry read-back gate but still requires a native Metin2/Granny test. DDS requires upstream textures and alpha export.</p>
-				<p>Absolute path to m2-collision-generator.exe (or M2_AMPHYCOL_GENERATOR environment variable). No executable is bundled.</p>
-				<input type="text" v-model="$core.view.configEdit.metin2GeneratorPath" placeholder="C:\\Tools\\m2-collision-generator.exe"/>
+				<p>Absolute path to m2-asset-collision-import.exe (recommended) or m2-collision-generator.exe. Environment fallback: M2_AMPHYCOL_GENERATOR. No executable is bundled.</p>
+				<input type="text" v-model="$core.view.configEdit.metin2GeneratorPath" placeholder="C:\\Tools\\m2-asset-collision-import.exe"/>
 			</div>
 			<div>
 				<h1>Export Additional UV Layers</h1>

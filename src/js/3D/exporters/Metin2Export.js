@@ -208,7 +208,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
   let validation = 'not-run';
   if(useGenerator) {
    const executable = String(config.metin2GeneratorPath || process.env.M2_AMPHYCOL_GENERATOR || '').trim();
-   if(!path.isAbsolute(executable))throw new Error('Set an absolute m2-collision-generator executable path in Metin2 settings (or M2_AMPHYCOL_GENERATOR)');
+   if(!path.isAbsolute(executable))throw new Error('Set an absolute m2-asset-collision-import or m2-collision-generator executable path (or M2_AMPHYCOL_GENERATOR)');
    if(process.platform==='win32' && path.extname(executable).toLowerCase()!=='.exe')throw new Error('Select the generator .exe, not a script');
    await fsp.access(executable);
    const target = path.join(temporary,stem+'.amphycol');
@@ -246,7 +246,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    const triangleCount=selected.length/3;
    if(gr2Result.outputTriangles!==triangleCount)throw new Error('GR2 triangle count does not match rendered source');
   }
-  const report={version:2,source:metadata,units:'centimetres',axis:'Z-up',scale:t.scale,gr2:gr2Result,dds:nativeTextures.details,
+  const report={version:2,source:metadata,units:'centimetres',axis:'Z-up',scale:t.scale,gr2:gr2Result,dds:nativeTextures.details,previewWritten:writePreview,
    rotationDegreesXYZ:t.angles,pivotMode:t.pivotMode,pivotBeforeRebaseCm:t.pivot,
    sourceMeasurement,renderBoundsCm:t.boundsCm,renderDimensionsCm:targetDimensionsCm,renderHeightCm:targetDimensionsCm[2],collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
    amphycolWritten:useGenerator,validation,geometryBudgetCm:useGenerator?0.01:null,

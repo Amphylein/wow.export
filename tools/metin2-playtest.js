@@ -7,9 +7,11 @@ async function main(){
  const args=process.argv.slice(2);
  if(args.length<3)throw Error('Usage: node tools/metin2-playtest.js asset.preview.html asset.amphycol m2-asset-playtest.exe [--floor] [--avatar character.obj]');
  const [preview,collision,executable]=args.slice(0,3).map(p=>path.resolve(p));
+ if(preview.slice(0,-'.preview.html'.length)!==collision.slice(0,-'.amphycol'.length))throw Error('Use matching .preview.html and .amphycol file stems');
  let floor=false,avatarPath=null;
  for(let i=3;i<args.length;i++){if(args[i]==='--floor')floor=true;else if(args[i]==='--avatar'&&args[i+1])avatarPath=path.resolve(args[++i]);else throw Error('Invalid option: '+args[i]);}
  if((await fs.stat(preview)).size>256*1024*1024)throw Error('Preview too large');
+ if(process.platform==='win32'&&path.extname(executable).toLowerCase()!=='.exe')throw Error('Select native playtest .exe');
  let html=await fs.readFile(preview,'utf8');
  const match=html.match(/<script type="application\/json" id="geometry">([\s\S]*?)<\/script>/);
  if(!match)throw Error('Not a Metin2 preview');

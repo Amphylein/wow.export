@@ -286,7 +286,7 @@ function build_group_geometry(group, amb_color, wmo_flags) {
 		}
 	}
 
-	const index_data = new Uint16Array(group.indices);
+	const index_data = group.indices32 ? new Uint32Array(group.indices) : new Uint16Array(group.indices);
 
 	return { vertex_data, index_data, index_count: index_data.length };
 }
@@ -915,7 +915,7 @@ class WMORenderer {
 							tex.bind(t);
 						}
 
-						gl.drawElements(gl.TRIANGLES, dc.count, gl.UNSIGNED_SHORT, dc.start * 2);
+						gl.drawElements(gl.TRIANGLES, dc.count, group.vao.index_type, dc.start * (group.vao.index_type === gl.UNSIGNED_INT ? 4 : 2));
 					}
 				}
 
