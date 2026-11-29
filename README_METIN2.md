@@ -6,6 +6,13 @@ Installationen, Ducky und produktive Metin2-Server werden nicht verändert.
 Der Fork ist öffentlich; keine privaten Assets, SDKs oder AC_work-Dateien
 hochladen. MIT-Lizenzhinweise und Rechte an Spielinhalten getrennt beachten.
 
+## Entwickler- und Agent-Dokumentation
+
+- [AGENTS.md](AGENTS.md) – verpflichtender Einstieg, Regeln und Arbeitsweise.
+- [Architektur und Schnittstellen](docs/METIN2_ARCHITECTURE.md) – Dateimap, Koordinaten, Export, native Tools und Playtest.
+- [Agent-Handoff und Abnahmematrix](docs/METIN2_AGENT_HANDOFF.md) – Reproduktion, offene Tests, Risiken und nächste Aufgaben.
+- [Statusprotokoll](docs/METIN2_ASSET_STATUS.md) – bisheriger Entwicklungsstand.
+
 ## A1–A12 Status
 
 | Phase | Implementierung | Abnahme |
