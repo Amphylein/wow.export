@@ -1,0 +1,17 @@
+const { measureVertices, measureObj, scaleForHeights }=require('../src/js/3D/exporters/Metin2Measurements');
+const { strict:assert }=require('node:assert');
+const source='v 0 -0.02 0\nv 1 2.00343 0\nv 0 0 1\nv 0 1000 0\nf 1/1 2/2 3/3 # unused fourth vertex\n';
+const target='v 0 0 -10\nv 0 0 170\nv 0 1 0\nf -3 -2 -1\n';
+const a=measureObj(source,'Y'), b=measureObj(target,'Z');
+assert.ok(Math.abs(a.height-2.02343)<1e-10);
+assert.equal(a.referencedVertexCount,3);
+assert.equal(b.height,180);
+assert.ok(Math.abs(scaleForHeights(a.height,b.height)-180/2.02343)<1e-9);
+assert.equal(measureVertices([0,5,0,1,7,0,0,0,0],[0,1],'Y').height,2);
+assert.throws(()=>measureObj('v 0 0 0\n','Y'),/No referenced/);
+assert.throws(()=>measureObj('v 0 0 0\nv 0 1 0\nv 1 0 0\nf 1 2 4','Y'),/Invalid vertex reference/);
+assert.throws(()=>measureObj('v 0 NaN 0\nf 1 1 1','Y'),/Invalid OBJ vertex/);
+assert.throws(()=>scaleForHeights(0,180),/positive/);
+assert.throws(()=>scaleForHeights(2,Infinity),/positive/);
+assert.throws(()=>measureObj(source,'auto'),/up axis/);
+console.log('11 calibration assertions passed');

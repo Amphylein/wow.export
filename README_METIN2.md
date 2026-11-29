@@ -183,6 +183,55 @@ Kollisionsflächen können unter Z=0 liegen oder über das Modell hinausragen.
 Die Einstellungen sind beim normalen Export persistent; eine Bibliothek
 mehrerer benannter Profile ist noch nicht enthalten.
 
+### 4a. Charakterbasierte Kalibrierung
+
+Der menschliche WoW-Mann ist eine sinnvolle erste Referenz. Eine externe
+Messung nennt für den obersten Kopfvertex in T-Pose 2,02343 WoW-Einheiten
+(https://warcraft.wiki.gg/wiki/Height). Das ist kein in dieser Sitzung
+gemessener vollständiger Mesh-Bounds-Wert; der Fußpunkt und die tatsächliche
+Modellversion müssen bei der eigenen Messung geprüft werden.
+
+Ein Ziel von 180 cm ergäbe rechnerisch etwa 88,96 als Faktor; das ist nur ein
+Beispiel, keine bestätigte Höhe eines Metin2-Kriegers. Die sichtbare Figur
+und ihre Kollisionskapsel sind verschiedene Messgrößen. Eine feste Vorgabe
+von 35 oder 89 ist nicht eingebaut.
+
+Für die tatsächliche Messung exportiere beide Referenzkörper in neutraler
+Pose ohne Waffe, Helm, große Haare, Effekte oder andere Anbauteile als OBJ.
+Das normale WoW.export-OBJ ist Y-up. Das Metin2-OBJ muss die tatsächlichen
+Granny-/Metin2-Zentimeter unverändert erhalten (keine automatische Größen-
+normalisierung in Blender, Ducky oder 3ds Max). Gib die wirkliche Hochachse
+des Metin2-OBJ an, üblicherweise Z nach einem Z-up-Export.
+
+~~~powershell
+node tools/measure-metin2-scale.js "C:\Export\HumanMale.obj" Y
+node tools/measure-metin2-scale.js "C:\Export\warrior_novice.obj" Z
+node tools/measure-metin2-scale.js "C:\Export\HumanMale.obj" Y "C:\Export\warrior_novice.obj" Z
+~~~
+
+Das Werkzeug berechnet die Höhe max(up) - min(up) anhand der tatsächlich
+durch Faces referenzierten Vertices. Es ignoriert unbenutzte Vertices,
+unterstützt positive und relative OBJ-Indizes und gibt Min/Max,
+XYZ-Abmessungen, Fuß-/Kopfgrenzen und den Faktor als JSON aus. Es verarbeitet
+keine GR2-Dateien direkt und setzt keine Einheiten oder Achsen stillschweigend
+voraus. Der Faktor ist Zielgröße / Quellgröße.
+
+In Settings → Metin2 Static Asset Export können die beiden gemessenen
+Höhen eingetragen und per Apply reference scale als persistenter
+Skalierungsfaktor übernommen werden. Der neue .collision.json-Bericht
+enthält außerdem die Quellabmessungen in Y-up und die Zielabmessungen in cm
+(Z-up), damit spätere Exporte überprüfbar sind.
+
+Mit dem Faktor zuerst Türen, Treppen, Geländer und Brücken in mindestens
+zwei Referenzmodellen prüfen. Den Faktor danach für die gesamte Objektgruppe
+verwenden, nicht jedes Asset unabhängig auf Charakterhöhe normalisieren.
+
+Zusätzliche synthetische Tests:
+~~~powershell
+node --test tests/metin2-measurements.test.js
+~~~
+Keine echte WoW-/GR2-Referenzmessung oder GUI-Abnahme wurde dadurch ersetzt.
+
 ## 5. Erster Test
 
 1. Im Models-Tab ein modernes M2-Steinmodell auswählen. OBJ wählen.

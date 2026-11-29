@@ -169,6 +169,12 @@ module.exports = {
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2StaticExport"/><span>Enable Metin2 profile</span></label>
 				<p>Scale (target cm per source unit; calibrate, do not assume 35)</p>
 				<input type="number" min="0.0001" max="100000" step="any" v-model.number="$core.view.configEdit.metin2Scale"/>
+				<p>Scale calibration: enter the measured height of a source reference model and a target reference in cm. Apply only after confirming both use their native units.</p>
+				<label>Source model height</label>
+				<input type="number" min="0.000001" step="any" v-model.number="$core.view.configEdit.metin2CalibrationSourceHeight"/>
+				<label>Target height (cm)</label>
+				<input type="number" min="0.000001" step="any" v-model.number="$core.view.configEdit.metin2CalibrationTargetHeight"/>
+				<button :disabled="!($core.view.configEdit.metin2CalibrationSourceHeight > 0 && $core.view.configEdit.metin2CalibrationTargetHeight > 0 && $core.view.configEdit.metin2CalibrationTargetHeight / $core.view.configEdit.metin2CalibrationSourceHeight <= 100000)" @click="$core.view.configEdit.metin2Scale = $core.view.configEdit.metin2CalibrationTargetHeight / $core.view.configEdit.metin2CalibrationSourceHeight">Apply reference scale</button>
 				<p>Additional target rotation X / Y / Z (degrees)</p>
 				<input type="number" step="any" v-model.number="$core.view.configEdit.metin2RotationX"/>
 				<input type="number" step="any" v-model.number="$core.view.configEdit.metin2RotationY"/>

@@ -8,6 +8,7 @@ const path = require('path');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const run = promisify(execFile);
+const { measureVertices } = require('./Metin2Measurements');
 
 function checkMesh(verts,indices,label) {
  if(!verts || !indices || verts.length%3 || indices.length%3) throw new Error(label+': missing or malformed triangle data');
@@ -162,7 +163,10 @@ function collisionObj(parts,t) {
 
 // Optional external codec; no private code or binary is distributed here.
 async function exportStatic(out, obj, parts, config, helper, metadata = {}) {
- const t = profileTransform(config, obj.verts, renderIndices(obj));
+ const selected = renderIndices(obj);
+ const sourceMeasurement = measureVertices(obj.verts, selected, 'Y');
+ const t = profileTransform(config, obj.verts, selected);
+ const targetDimensionsCm = t.boundsCm.max.map((v,k)=>v-t.boundsCm.min[k]);
  const render = renderObj(obj, t);
  const collision = collisionObj(parts, t);
  const output = path.resolve(out);
@@ -222,7 +226,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}) {
   }
   const report={version:1,source:metadata,units:'centimetres',axis:'Z-up',scale:t.scale,
    rotationDegreesXYZ:t.angles,pivotMode:t.pivotMode,pivotBeforeRebaseCm:t.pivot,
-   renderBoundsCm:t.boundsCm,collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
+   sourceMeasurement,renderBoundsCm:t.boundsCm,renderDimensionsCm:targetDimensionsCm,renderHeightCm:targetDimensionsCm[2],collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
    amphycolWritten:useGenerator,validation,geometryBudgetCm:useGenerator?0.01:null,
    groups:parts.map(({vertices,indices,...rest})=>({...rest,selectedTriangles:indices.length/3})),
    warnings:['Static geometry only; no skinning or animation export in this profile.',

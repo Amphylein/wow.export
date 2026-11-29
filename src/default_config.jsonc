@@ -72,6 +72,8 @@
 	"modelsExportCollision": false,
 	"metin2StaticExport": false,
 	"metin2Scale": 1,
+	"metin2CalibrationSourceHeight": null,
+	"metin2CalibrationTargetHeight": null,
 	"metin2RotationX": 0,
 	"metin2RotationY": 0,
 	"metin2RotationZ": 0,
