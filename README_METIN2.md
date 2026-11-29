@@ -1,62 +1,44 @@
-# Metin2 Static Asset Export — Entwicklungsstand 1
+# Metin2 Asset Export — experimental end-to-end development checkpoint
 
-Branch: feature/amphycol-export. Ausgangspunkt: Upstream 81cc25e4.
-Die Erweiterung ist experimentell. Der normale OBJ-Export bleibt erhalten,
-das neue Profil erzeugt zusätzliche Dateien. Offizielle automatische Updates
-sind in diesem Fork deaktiviert, damit sie den eigenen Build nicht ersetzen.
+Diese Anleitung betrifft ausschließlich den Branch feature/amphycol-export.
+Alle Änderungen bleiben in diesem Fork. AC_work, die originalen WoW-
+Installationen, Ducky und produktive Metin2-Server werden nicht verändert.
+Der Fork ist öffentlich; keine privaten Assets, SDKs oder AC_work-Dateien
+hochladen. MIT-Lizenzhinweise und Rechte an Spielinhalten getrennt beachten.
 
-## Funktionsumfang und Grenzen
+## A1–A12 Status
 
-- Moderne M2- und WMO-Modelle im Models-Tab, Exportformat OBJ.
-- M2: originale Collision-Vertices und Triangle-Indices aus dem M2-Loader.
-- WMO: MOVT/MOVI/MOPY aller ausgewählten Gruppen, auch ohne Render-Batches.
-  Explizite Kollisionsflächen und normale Renderflächen ohne Detail-Flag
-  werden nach der dokumentierten VMAP-Filterregel ausgewählt. Unreachable-
-  und Antiportal-Gruppen werden ausgeschlossen. Referenz der Semantik:
-  https://main.trinitycore.net/d5/d6b/wmo_8cpp_source
-  (MOPY/MPY2 face selection and ShouldSkip); keine Übernahme fremden GPL-Codes.
-- Quell-Flags und Face-Indizes im JSON-Bericht; keine Behauptung, dass WoW-
-  Material-, Sichtlinien- und Laufregeln identisch zu Metin2 sind.
-- Gemeinsame Rotation, Skalierung und Pivot von Render- und Collision-Mesh.
-- Der externe M2PhysicsLib-Generator schreibt AMPHYCOL im Exact-Modus.
-  Kein privater Codec/SDK, keine WoW-Assets, keine Binärdateien im Fork.
-- Keine automatische Reduktion der Original-Kollision. Der vorhandene
-  Generator prüft die Geometrie mit 0,01 cm numerischer Toleranz; Anzahl
-  der ausgewählten Dreiecke muss mit Quelle und Ausgabe übereinstimmen.
-  Alle Dreiecke erhalten derzeit die Standardrolle Ground|Blocker des
-  vorhandenen CLI. Das ist keine 1:1-Übernahme aller WoW-Gameplay-Flags.
-- Wenn der offizielle Reader amphycol-converter neben dem Generator liegt,
-  wird die Ausgabe zusätzlich mit dessen validate-Befehl gelesen.
-  Ohne Reader steht im JSON generator-report-and-magic-only.
-- Kein Kollisionseingang: kein erfundenes AMPHYCOL; Renderkopie und Bericht.
-- WMO-Doodad-Instanzen, Flüssigkeiten, BSP-/Kameraregeln, MPY2/MOVX,
-  M3, alte separate MPQ-/Legacy-Exporter, animierte/posed Geometrie,
-  Split-WMO-Groups, direkte GR2/DDS-Konvertierung und interaktive
-  Kollisionsvorschau sind nicht implementiert. Die normale WMO-Placement-CSV
-  ist NICHT in den neuen Koordinaten; nicht mit der Metin2-Kopie mischen.
-- M2-Geoset-Masken beeinflussen die Renderkopie, nicht die Originalkollision.
-  Für den ersten Vergleich alle Geosets aktivieren.
-- Grenzen: je Geometrie maximal 1 Mio. Vertices/Dreiecke; bestehender
-  Generator kann bei großen WMO wegen seiner Oberflächenprüfung sehr langsam
-  sein. Prozess-Timeout 10 Minuten. Keine Umgehung durch stilles Weglassen.
-- Die neue Ausgabe wird zunächst in einem temporären Verzeichnis erzeugt;
-  bei Fehlern werden nur neu erzeugte Profil-Dateien entfernt. Kein
-  Überschreiben bereits vorhandener Metin2-Dateien. Normale Upstream-Exporte
-  folgen weiterhin der vorhandenen Overwrite-Einstellung.
+| Phase | Implementierung | Abnahme |
+|---|---|---|
+| A1 M2 | Originale Collision-Vertices/Indices | synthetisch; reale WoW-Datei offen |
+| A2 WMO | MOVT/MOVI/MOPY + versteckte Kollisionsgruppen | synthetisch; reale Gebäude offen |
+| A3 Transformation | Gemeinsame Rotation, Faktor 90 (vorläufig), Pivot | synthetisch |
+| A4 Kalibrierung | OBJ-Referenzmessung, Ziel/Quellhöhe | synthetisch |
+| A5 Doodads | ausgewählte MODS/MODD/MODR-M2-Instanzen gebacken | synthetisch; echte Instanzen offen |
+| A6 modern | MPY2/MOVX und 32-bit Viewer-Indices | Parser/Geometrie; reale moderne WMO offen |
+| A7 Preview | offline HTML/WebGL2, Drahtgitter, X-Ray, Referenzkapsel | Browser-GUI offen |
+| A8 Profile | benannte Konfigurationen (Save/Load/Delete) | synthetisch |
+| A9 Batch | UI-Multiselektion + CLI Dry-Run/Exact import | native Ausführung offen |
+| A10 GR2/DDS | externe Python-Raw-GR2- und texconv-Adapter, Readback | native Client-/DDS-Abnahme offen |
+| A11 Playtest | C++-Adapter + echter GroundCharacterController, lokales HTML, optional statischer Avatar | native Build/GUI offen |
+| A12 Stabilisierung | Tests, Fail-Closed, Dokumentation | keine Release-Freigabe |
 
-## 1. Voraussetzungen für Windows x64
+Kein "fertig getestet" für nicht ausgeführte Gates. Insbesondere keine
+garantierte 1:1-WoW-Gameplay-Semantik: AMPHYCOL-TriangleMesh verwendet
+Ground|Blocker, WoW-Kamera-, Material-, BSP-, Flüssigkeits-, NPC- oder
+Spielregeln werden nicht vollständig reproduziert. Der separate Raw-GR2-
+Writer ist experimentell; Eigen-Reader-Readback ist kein echter Metin2-
+Runtime-Test. Der Charakter im Offline-Playtest ist untexturiert und
+optional ein statisches lokales OBJ, keine animierte Metin2-Figur.
+Das echte Jolt-Verhalten kommt aus dem lokal gebauten AC_work-Stand.
 
-- Git für Windows.
-- Node.js (Upstream-CI nutzt 24.9.0).
-- Bun (Upstream-CI nutzt 1.3.5; package.json verlangt >=1.2).
-- Python 3 für node-gyp.
-- Visual Studio Build Tools mit Desktopentwicklung mit C++ und Windows SDK.
-- CMake und ein x64 C++20-Toolchain für die separate AMPHYCOL-Bibliothek.
+## 1. Windows x64 Voraussetzungen
 
-Die Upstream-Build-Konfiguration verwendet NW.js 0.104.1 und native Add-ons.
-Der Build lädt die entsprechenden NW.js-Archive und Header herunter.
-Die hier beschriebenen Windows-Befehle sind aus dem tatsächlichen
-Upstream-Buildskript und CI abgeleitet, nicht in dieser Sitzung ausgeführt.
+Git, Node.js (Upstream-CI 24.9.0), Bun (CI 1.3.5, mindestens 1.2),
+Python 3, Visual Studio Build Tools mit C++ Desktop/Windows SDK und CMake.
+NW.js 0.104.1 und native Add-on-Header werden vom Upstream-Build geladen.
+Diese Befehle sind aus dem tatsächlichen Buildskript abgeleitet;
+der Windows-Build wurde in der Autoren-Sitzung nicht ausgeführt.
 
 PowerShell:
 ~~~powershell
@@ -71,260 +53,345 @@ Falls Bun fehlt:
 ~~~powershell
 winget install Oven-sh.Bun
 ~~~
-PowerShell danach neu öffnen. Bei Bedarf die CI-Version installieren.
-Node-gyp:
+PowerShell neu öffnen, dann:
 ~~~powershell
 npm install -g node-gyp@latest
-node-gyp --version
 ~~~
 
 ## 2. Fork laden und bauen
 
-In einem neuen Arbeitsordner, nicht über die vorhandene Installation kopieren:
-
+In einem neuen Ordner (nicht die Originalinstallation ersetzen):
 ~~~powershell
 git clone --branch feature/amphycol-export https://github.com/Amphylein/wow.export.git
 cd wow.export
 bun install --frozen-lockfile
-node --test tests/metin2-export.test.js tests/metin2-export.integration.test.js
+$tests = Get-ChildItem .\tests\metin2-*.test.js | Select-Object -ExpandProperty FullName
+node --test @tests
 bun build.js win-x64
-~~~
-
-Die upstream-konfigurierte Ausgabe liegt in bin\win-x64\wow.export.exe.
-Wenn der Build erfolgreich war:
-~~~powershell
 Start-Process ".\bin\win-x64\wow.export.exe"
 ~~~
 
-Der komplette Ausgabeordner mit NW.js-DLLs, Ressourcen und nativen Add-ons
-muss erhalten bleiben; nicht nur die EXE kopieren. Debug-Variante optional:
-~~~powershell
-bun build.js win-x64-debug
-Get-ChildItem ".\bin\win-x64-debug" -Filter *.exe
-~~~
-
-Spätere Aktualisierungen:
+Der komplette Ausgabeordner muss erhalten bleiben (NW.js, DLLs, Add-ons).
+Die offiziellen Auto-Updates sind im Fork deaktiviert; aktualisiere per Git:
 ~~~powershell
 git status
 git pull --ff-only origin feature/amphycol-export
 bun install --frozen-lockfile
-node --test tests/metin2-export.test.js tests/metin2-export.integration.test.js
+$tests = Get-ChildItem .\tests\metin2-*.test.js | Select-Object -ExpandProperty FullName
+node --test @tests
 bun build.js win-x64
 ~~~
-Bei lokalen Änderungen zuerst sichern. Keine Upstream-Auto-Updates.
-Die ursprüngliche Installation und bestehende Arbeitsverzeichnisse erhalten.
 
-## 3. AMPHYCOL-Generator bereitstellen
+## 3. Gemeinsame Physiktools bauen — einmal für Export und Playtest
 
-Für .phys.obj allein ist kein zusätzlicher Generator erforderlich. Für
-.amphycol wird die vorhandene lokale EXE benötigt:
-m2-collision-generator.exe. Das ist NICHT der MDATR-Konverter, den Ducky
-benutzt. Der optionale amphycol-converter.exe dient hier der Validierung.
-
-Im vorhandenen lokalen M2Physics-Projekt suchen:
-~~~powershell
-Get-ChildItem -Recurse -Filter m2-collision-generator.exe
-Get-ChildItem -Recurse -Filter amphycol-converter.exe
-~~~
-
-Falls noch nicht vorhanden, im vorhandenen lokalen Physik-Repository
-mit P3 oder neuer (kein Branchwechsel, keine produktive Installation):
-~~~powershell
-git submodule update --init --recursive
-cmake -S M2PhysicsLib -B build-asset-tools -A x64 -DM2PHYSICS_BUILD_TESTS=OFF
-cmake --build build-asset-tools --config Release --target CollisionGeneratorTool AmphyColTool
-Get-ChildItem build-asset-tools -Recurse -Filter m2-collision-generator.exe
-Get-ChildItem build-asset-tools -Recurse -Filter amphycol-converter.exe
-~~~
-Die -A x64 Option setzt einen Visual-Studio-Generator voraus. Bei anderer
-CMake-Toolchain die vorhandene funktionierende x64-Konfiguration verwenden.
-Die beiden EXEs nach Möglichkeit im gleichen lokalen Verzeichnis belassen.
-Keine fremden EXEs oder proprietären SDKs ins öffentliche Repo laden.
-
-Im neuen wow.export unter Settings → Metin2 Static Asset Export:
-- Enable Metin2 profile aktivieren.
-- Write AMPHYCOL using external exact generator aktivieren.
-- Absoluten Pfad zu m2-collision-generator.exe eingeben (ohne Anführungszeichen).
-- Alternativ die EXE per Umgebungsvariable setzen:
-~~~powershell
-$env:M2_AMPHYCOL_GENERATOR = "C:\Tools\m2-collision-generator.exe"
-Start-Process ".\bin\win-x64\wow.export.exe"
-~~~
-Die Einstellung im UI hat Vorrang. Beim Ausprobieren ohne EXE die AMPHYCOL-
-Checkbox deaktivieren, dann werden Render-OBJ und Original-Collision-OBJ
-geschrieben. Fehlende EXE bei aktiviertem AMPHYCOL führt zu einem Fehler,
-nicht zu einer angeblich erfolgreichen Konvertierung.
-
-## 4. Skalierung, Achsen und Ursprung
-
-Der Upstream-M2/WMO-Loader erzeugt (x, z, -y). Unser Profil führt diese
-Rotation zurück auf (x, y, z) und arbeitet danach in Z-Up. Die zusätzliche
-Euler-Rotation wird um X, dann Y, dann Z ausgeführt. Beide Geometrien nutzen
-dieselbe mathematische Transformation. Normale werden nur rotiert;
-UVs werden wie beim normalen OBJ-Export übernommen.
-
-Der Faktor ist Zielzentimeter pro WoW-Quelleneinheit. Er ist frei wählbar.
-Standard ist absichtlich 1; weder 35 noch 100 ist als allgemeingültiger
-Metin2-Asset-Faktor verifiziert. Beispiel: Ein Modell hat 4 Einheiten Höhe,
-gewünscht sind 200 cm. Faktor = 200 / 4 = 50. Ein Faktor 35 ergibt für
-dieses Modell 140 cm. Kalibriere anhand von Türen, Treppen und einem
-Metin2-Charakter bekannter Höhe. Exportiere nicht blind alle Assets mit 35.
-
-Pivot:
-- Original: WoW-Ursprung nach Achsenwechsel und Rotation erhalten.
-- Bottom center: Mitte der ausgewählten sichtbaren Bounding Box in XY,
-  Unterseite auf Z=0.
-- Center: Mittelpunkt der sichtbaren Bounding Box auf (0,0,0).
-- Custom (cm): Eingabe XYZ in Zielzentimetern nach Rotation/Skalierung.
-  Dieser Punkt wird von beiden Meshes abgezogen.
-
-Die Kollision bekommt NIE eine eigene Bounding-Box-Normalisierung. Unsichtbare
-Kollisionsflächen können unter Z=0 liegen oder über das Modell hinausragen.
-Die Einstellungen sind beim normalen Export persistent; eine Bibliothek
-mehrerer benannter Profile ist noch nicht enthalten.
-
-### 4a. Charakterbasierte Kalibrierung
-
-Der menschliche WoW-Mann ist eine sinnvolle erste Referenz. Eine externe
-Messung nennt für den obersten Kopfvertex in T-Pose 2,02343 WoW-Einheiten
-(https://warcraft.wiki.gg/wiki/Height). Das ist kein in dieser Sitzung
-gemessener vollständiger Mesh-Bounds-Wert; der Fußpunkt und die tatsächliche
-Modellversion müssen bei der eigenen Messung geprüft werden.
-
-Ein Ziel von 180 cm ergäbe rechnerisch etwa 88,96 als Faktor; das ist nur ein
-Beispiel, keine bestätigte Höhe eines Metin2-Kriegers. Die sichtbare Figur
-und ihre Kollisionskapsel sind verschiedene Messgrößen. Eine feste Vorgabe
-von 35 oder 89 ist nicht eingebaut.
-
-Für die tatsächliche Messung exportiere beide Referenzkörper in neutraler
-Pose ohne Waffe, Helm, große Haare, Effekte oder andere Anbauteile als OBJ.
-Das normale WoW.export-OBJ ist Y-up. Das Metin2-OBJ muss die tatsächlichen
-Granny-/Metin2-Zentimeter unverändert erhalten (keine automatische Größen-
-normalisierung in Blender, Ducky oder 3ds Max). Gib die wirkliche Hochachse
-des Metin2-OBJ an, üblicherweise Z nach einem Z-up-Export.
+Du brauchst einen lokalen AC_work-Checkout mit P3 oder neuer, inklusive
+Jolt-Submodule. Der Adapter wurde gegen den Stand 3f8284eea5cf71f65ce7efb7866bf9006564b595
+gelesen; neuere kompatible Stände sind möglich, aber nicht pauschal getestet.
+Keinen Checkout von Codex überschreiben oder Branch wechseln. Setze den
+Pfad zu deinem vorhandenen Checkout:
 
 ~~~powershell
-node tools/measure-metin2-scale.js "C:\Export\HumanMale.obj" Y
-node tools/measure-metin2-scale.js "C:\Export\warrior_novice.obj" Z
-node tools/measure-metin2-scale.js "C:\Export\HumanMale.obj" Y "C:\Export\warrior_novice.obj" Z
+$AC = "C:\DeinPfad\AC_work"
+git -C $AC submodule update --init --recursive
+cmake -S native -B build-metin2-tools -A x64 "-DM2PHYSICS_ROOT=$AC"
+cmake --build build-metin2-tools --config Release --target Metin2AssetCollisionImport Metin2AssetPlaytest CollisionGeneratorTool AmphyColTool
+Get-ChildItem .\build-metin2-tools -Recurse -Filter *.exe | Select-Object FullName
 ~~~
 
-Das Werkzeug berechnet die Höhe max(up) - min(up) anhand der tatsächlich
-durch Faces referenzierten Vertices. Es ignoriert unbenutzte Vertices,
-unterstützt positive und relative OBJ-Indizes und gibt Min/Max,
-XYZ-Abmessungen, Fuß-/Kopfgrenzen und den Faktor als JSON aus. Es verarbeitet
-keine GR2-Dateien direkt und setzt keine Einheiten oder Achsen stillschweigend
-voraus. Der Faktor ist Zielgröße / Quellgröße.
+Die neuen Tools:
+- m2-asset-collision-import.exe: schneller Exact-Import mit unveränderten
+  Float32-Vertices/Indices, anschließend echter AMPHYCOL-Readback.
+  Kein teurer paarweiser Oberflächenvergleich; gemeldete Nullwerte sind
+  aus der exakten Array-Gleichheit abgeleitet. Ungetestete semantische
+  Metriken sind null. Degenerate Quelltriangles werden gemeldet.
+- m2-asset-playtest.exe: tatsächlicher Jolt-Offline-Controller.
+- m2-collision-generator.exe: bestehender P3-Generator (Alternative).
+- amphycol-converter.exe: offizieller Reader/MDATR-Konverter und Validator.
 
-In Settings → Metin2 Static Asset Export können die beiden gemessenen
-Höhen eingetragen und per Apply reference scale als persistenter
-Skalierungsfaktor übernommen werden. Der neue .collision.json-Bericht
-enthält außerdem die Quellabmessungen in Y-up und die Zielabmessungen in cm
-(Z-up), damit spätere Exporte überprüfbar sind.
-
-Mit dem Faktor zuerst Türen, Treppen, Geländer und Brücken in mindestens
-zwei Referenzmodellen prüfen. Den Faktor danach für die gesamte Objektgruppe
-verwenden, nicht jedes Asset unabhängig auf Charakterhöhe normalisieren.
-
-Zusätzliche synthetische Tests:
-~~~powershell
-node --test tests/metin2-measurements.test.js
-~~~
-Keine echte WoW-/GR2-Referenzmessung oder GUI-Abnahme wurde dadurch ersetzt.
-
-## 5. Erster Test
-
-1. Im Models-Tab ein modernes M2-Steinmodell auswählen. OBJ wählen.
-2. Apply current animation pose ausschalten, Geosets aktivieren.
-3. Metin2-Profil aktivieren und Scale z.B. 35 als ersten Test setzen.
-4. Pivot Original oder Bottom center auswählen. Texturen aktivieren.
-5. Export starten. Das normale OBJ und die Metin2-Kopie bleiben getrennt.
+Die beiden ersten liegen bei Visual Studio typischerweise unter
+build-metin2-tools\Release, die vorhandenen M2PhysicsLib-Tools unter
+build-metin2-tools\m2physics\Release. Nutze die tatsächlich gefundenen Pfade.
+Für zusätzliche validate-Prüfung beim Export den amphycol-converter.exe
+NEBEN den ausgewählten Importer legen (nur deine lokale Kopie).
+Der schnelle Importer macht auch ohne diese separate EXE bereits einen
+internen Readback; der externe Validator bleibt eine zusätzliche Prüfung.
 
 Beispiel:
+~~~powershell
+$generator = (Get-ChildItem .\build-metin2-tools -Recurse -Filter m2-asset-collision-import.exe | Select-Object -First 1).FullName
+$validator = (Get-ChildItem .\build-metin2-tools -Recurse -Filter amphycol-converter.exe | Select-Object -First 1).FullName
+Copy-Item $validator (Split-Path $generator)
+$env:M2_AMPHYCOL_GENERATOR = $generator
+~~~
+
+Falls der neue native Build nicht klappt: Der bestehende
+m2-collision-generator.exe ist für kleine Assets verwendbar, kann jedoch
+bei großen Meshes wegen der Oberflächenprüfung sehr langsam werden.
+Das ist kein Grund, Geometrie stillschweigend wegzulassen.
+
+## 4. Optional: direkter GR2- und DDS-Export
+
+GR2 verwendet den eigenständigen MIT-Writer von
+https://github.com/Rasetsuu/blendergranny, nicht Blender selbst und keine
+Granny-SDK-DLL. Getestete Schnittstelle per Quellcode: aec91bbd8e244d82277d1f5435dc20feff3086f9.
+Dieser Writer erzeugt statisches unkomprimiertes 32LE-GR2. Der lokale
+Python-Adapter übergibt die bereits transformierten OBJ-Vertices,
+Normalen, UVs und Material-Texture-Referenzen direkt an die ExportScene-
+Dataclasses. Anschließend wird die GR2-Geometrie wieder gelesen und die
+orientierten Dreiecke exakt verglichen. Kein zweiter Skalierungsfaktor.
+
+In einem separaten Ordner:
+~~~powershell
+git clone https://github.com/Rasetsuu/blendergranny.git
+git -C blendergranny checkout aec91bbd8e244d82277d1f5435dc20feff3086f9
+~~~
+Den absoluten Ordnerpfad merken. Keine fremden Binärdateien im Fork.
+
+DDS wird von Microsoft DirectXTex texconv erzeugt:
+https://github.com/microsoft/DirectXTex/wiki/Texconv
+~~~powershell
+winget install Microsoft.DirectXTex.Texconv
+~~~
+Alternativ offizielle Texconv-Release-EXE verwenden. Das tatsächliche
+Executable mit Get-Command texconv.exe finden oder aus dem Releaseordner
+auswählen. Die neue Integration verwendet BC3/DXT5 (Alpha) oder
+B8G8R8A8_UNORM (BGRA8), vollständige Mipchains und verifiziert Header,
+Legacy-FourCC/Masken, Dimensionen und Payload-Länge. Keine BC7/DX10-DDS.
+Original-PNGs bleiben erhalten. Die ursprüngliche Alpha-Semantik wird
+nicht automatisch zu Metin2-Specular umgedeutet; Ducky Alpha Painter kann
+anschließend zur künstlerischen Anpassung verwendet werden.
+
+In Settings → Metin2 Static Asset Export:
+- Convert exported PNG textures to legacy DDS: aktivieren.
+- Normale Models-Optionen Textures UND Alpha aktivieren.
+- Texconv-Pfad: vollständiger Pfad zu texconv.exe.
+- Write raw static GR2: aktivieren.
+- Python-Pfad: tatsächlicher python.exe-Pfad.
+- BlenderGranny checkout root: absoluter Pfad zum geklonten Repo.
+- Game texture prefix (optional): z.B. d:/ymir work/assets/wow.
+  Dieser Pfad muss zu deiner späteren Packstruktur passen. Ohne Prefix
+  verwendet die GR2 den DDS-Dateinamen; das ist nicht garantiert ein
+  gültiger Metin2-Packpfad.
+- Allow non-DDS: normalerweise ausgeschaltet lassen.
+
+Die optionalen Adapter sind standardmäßig AUS, damit fehlende Programme
+den einfachen OBJ/AMPHYCOL-Export nicht blockieren. Erst einzeln testen.
+Die neue MTL referenziert bei aktivem DDS die neuen .dds-Dateien.
+Native GR2 muss anschließend in Ducky UND im tatsächlichen Metin2-Client
+geöffnet werden. Texturen und Materialbindungen separat kontrollieren.
+GR2-Animationen, Skinning, PBR-Materialien und vollständige
+Metin2-Pack-/Property-Dateien gehören nicht zum statischen Export.
+
+## 5. Settings und Skalierung
+
+Settings → Metin2 Static Asset Export (experimental):
+- Enable Metin2 profile
+- Scale: 90 (vorläufig). Native Quelleneinheiten → Zielzentimeter.
+- Rotation XYZ: 0/0/0 als Startwert.
+- Origin: Original, Bottom center, Center oder Custom (cm).
+- Write AMPHYCOL: aktivieren, Generator-Pfad aus Abschnitt 3.
+- Write offline 3D collision preview: aktivieren.
+- Bake selected WMO M2 doodads: bei WMO gezielt aktivieren.
+
+Der Upstream-Loader verwendet (x,z,-y). Das neue Profil führt die
+Rotation zurück auf (x,y,z), wendet die zusätzliche X-, Y-, Z-Rotation
+und denselben einheitlichen Faktor auf Modell und Kollision an. Der
+Pivot wird anhand ausgewählter sichtbarer Geometrie (oder explizit)
+berechnet und für beide Meshes identisch abgezogen.
+Doodad-Instanzen werden vorher mit ihrer ursprünglichen MODD-
+Translation, Quaternion und Skalierung in denselben Basisraum gebacken.
+Die Originalkollision wird nicht unabhängig an ihre Bounding Box angepasst.
+
+Faktor 90 ist ein vereinbarter vorläufiger Richtwert, keine Vermessung
+deines echten GR2-Modells. Die Jolt-Kapsel im geprüften AC_work-Stand
+ist 180 cm hoch und 70 cm breit. Eine externe WoW-Kopfvertex-Angabe von
+2,02343 Einheiten ist nur ein Anhaltspunkt. Vergleich mit tatsächlichem
+Metin2-GR2 ist bewusst aufgeschoben. Für später:
+~~~powershell
+node tools/measure-metin2-scale.js "C:\Export\HumanMale.obj" Y "C:\Export\warrior_novice.obj" Z
+~~~
+Das Werkzeug berechnet die Höhe max(up)-min(up) anhand referenzierter
+Vertices. Ziel-OBJ muss die nativen Zentimeter behalten. Kein stiller
+Meter-/Zentimeter- oder Blender-Faktor. Das Ergebnis in Settings mit
+Apply reference scale übernehmen. Für jedes Spiel/Asset-Set den
+einheitlichen Faktor anhand von Türen, Treppen und Figuren prüfen.
+
+Named Profiles: Name eingeben → Save current as new profile. Auswahl
+und Load übernehmen die Profilwerte. Delete entfernt nur das gespeicherte
+Profil. Lokale EXE-Pfade werden absichtlich nicht in Profile kopiert.
+
+## 6. Erster echter Export
+
+1. Models-Tab, modernes M2-Steinmodell auswählen.
+2. OBJ als Exportformat. Apply current animation pose ausschalten.
+3. Alle Geosets für die erste Referenz aktivieren.
+4. Metin2-Profil einschalten, Scale 90, Pivot Bottom center oder Original.
+5. Texturen/Alpha aktivieren; zunächst GR2/DDS optional getrennt testen.
+6. Export starten.
+
+Beispielausgaben:
 ~~~text
 rock.obj
 rock.mtl
 rock.metin2.obj
+rock.metin2.mtl
 rock.metin2.phys.obj
 rock.metin2.amphycol
 rock.metin2.collision.json
 rock.metin2.generator.json
+rock.metin2.preview.html
+rock.metin2.gr2
+rock.metin2.gr2.json
+rock.metin2.tex_0000.dds
 ~~~
-Die Metin2-Renderkopie referenziert die MTL/Textures des normalen Exports.
-Die .phys.obj ist das ausgewählte Original-Collision-Mesh, nicht das
-Render-Mesh. Wenn AMPHYCOL deaktiviert ist, fehlen die beiden entsprechenden
-Ausgaben. Bei einem Modell ohne Originalkollision fehlen alle drei
-Kollisionsausgaben und der Bericht erklärt dies.
+MTL, AMPHYCOL, GR2, DDS und Preview sind abhängig von den Einstellungen
+und vorhandenen Daten. Keine originale Kollision: kein erfundenes
+AMPHYCOL; Bericht erklärt dies. In diesem Fall später einen bewussten
+Collision Generator verwenden. Existing Metin2 output: anderes
+Ausgabeverzeichnis wählen oder vorhandene Profil-Dateien bewusst sichern.
+Normale Upstream-Exporte folgen weiterhin der vorhandenen Overwrite-Option.
+Neue Profil-Dateien werden im gleichen Verzeichnis temporär vorbereitet
+und exklusiv per Hardlink publiziert. Das erfordert ein Dateisystem mit
+Hardlink-Unterstützung, z.B. NTFS. Keine stillen Fallbacks auf Overwrite.
 
-Danach WMO (Gebäude/Brücke) testen. Split WMO Groups deaktivieren, gewünschte
-Gruppen auswählen. Zunächst ohne Doodads testen. Doodad-Set/Placement-CSV
-wird vom neuen Profil nicht eingebaut oder transformiert. Unbekannte
-MPY2/MOVX-Formate werden explizit abgelehnt.
+WMO: Gebäude/Brücke auswählen, Split WMO Groups deaktivieren.
+Normale Renderer-Gruppen werden nach Auswahl berücksichtigt; nicht
+sichtbare Kollisionsgruppen werden ebenfalls geprüft, sofern nicht
+ausdrücklich ausgeschlossen. MOPY/MPY2-Flags werden nach der VMAP-
+Auswahlregel interpretiert: explizite Kollision oder normale Renderfläche,
+die nicht nur Detail ist. Unreachable und Antiportal ausgeschlossen.
+Referenz: https://main.trinitycore.net/d5/d6b/wmo_8cpp_source
+Die Originalflags werden im JSON aufgezeichnet, nicht mit Metin2-Rollen
+gleichgesetzt. MPY2 (16-bit Flags und Material), MOVX (32-bit Indices)
+werden eingelesen. Weitere moderne WMO-Chunkvarianten sind nicht
+vollständig verifiziert.
 
-## 6. Kontrolle und Übergabe an Metin2
+Doodads: gewünschten Set-Haken im WMO-Viewer setzen. Bei aktivierter
+Bake-Option werden referenzierte M2-Instanzen samt Render-Mesh, UVs,
+Material und vorhandener Originalkollision mit derselben Transformation
+eingebettet. Ohne ausgewähltes Set keine Doodads. Mehrere alternative
+Doodad-Sets nicht blind kombinieren. Die normale Placement-CSV ist
+NICHT transformiert und darf nicht erneut auf das gebackene Modell
+angewendet werden. Nicht-M2-Doodads sind ein expliziter Fehler.
+Legacy-MPQ-Spezialexporter, M3, animierte Charaktere, Terrain/ADT,
+Flüssigkeiten, weitere Spiele und Cross-Map-Platzierung bleiben außerhalb
+dieser statischen Exportstufe.
 
-Öffne die .metin2.obj und .metin2.phys.obj in einem gemeinsamen OBJ-fähigen
-Viewer, ohne weitere automatische Achsen-/Skalierungsanpassung. Für GR2
-benötigst du vorerst weiterhin deinen vorhandenen GR2-Exportworkflow.
-Bei der GR2-Konvertierung keine zweite Skalierung oder Pivot-Änderung
-anwenden. Verwende denselben Dateistamm für GR2 und AMPHYCOL, beispielsweise
-rock.metin2.gr2 und rock.metin2.amphycol. Danach kann Ducky beide laden,
-sobald der GR2-Export dieselbe Geometriebasis beibehält.
-Die tatsächliche Begehbarkeit muss noch mit Jolt geprüft werden.
+## 7. Offline-Vorschau und echter Jolt-Playtest
 
-Unabhängiger Lesecheck:
+Die .metin2.preview.html per Doppelklick im Browser öffnen.
+WebGL2, untexturierte Renderfläche, grünes Kollisionsdrahtgitter,
+X-Ray, optional transparente Kollisionsflächen, Drehen per Maus,
+Shift+Drag zum Verschieben, Mausrad zum Zoomen, Top/Front/Reset.
+Die orange Kapsel ist hier nur eine Größenreferenz.
+
+Für den echten Offline-Playtest nach Abschnitt 3:
 ~~~powershell
-& "C:\Tools\amphycol-converter.exe" validate "C:\Export\rock.metin2.amphycol"
-& "C:\Tools\amphycol-converter.exe" inspect "C:\Export\rock.metin2.amphycol"
+$playtest = (Get-ChildItem .\build-metin2-tools -Recurse -Filter m2-asset-playtest.exe | Select-Object -First 1).FullName
+node tools/metin2-playtest.js "C:\Export\rock.metin2.preview.html" "C:\Export\rock.metin2.amphycol" $playtest --floor
 ~~~
-Der JSON-Bericht enthält Skalierung, Pivot, Rotation, ausgewählte Dreiecke
-und WMO-Face-Flags. Nicht gemessene semantische Felder des bestehenden
-Generators sind kein Nachweis fehlerfreier Begehbarkeit.
+Die ausgegebene lokale http://127.0.0.1:...-URL öffnen. Der Launcher
+bindet nur an Loopback, mit zufälligem lokalen Sitzungstoken. Keine
+Metin2-Serververbindung und keine Deployment-Konfiguration.
+Nur eigene frisch erzeugte Preview-Dateien öffnen.
 
-## 7. Reproduzierbare Tests / aktueller Status
+- Spawn drücken und auf eine begehbare Fläche klicken.
+- WASD: Bewegung über den echten gemeinsamen GroundCharacterController
+  mit festen 50-ms-Schritten. Keine zusätzliche JS-Kollision.
+- Speed: Testgeschwindigkeit cm/s (maximal 600).
+- Status: XYZ, Grounded, Blocked, Step, Drop.
+- --floor: ausdrücklich optionaler temporärer Boden auf der unteren
+  Modellgrenze, sichtbar im Viewer. Nicht in die AMPHYCOL-Datei geschrieben.
+  Bei Gebäuden/Brücken ohne diesen Parameter die Originalflächen testen.
+- Ctrl+C in PowerShell beendet den lokalen Launcher.
+
+Optional eigener Metin2-Charakter: ein neutrales, trianguliertes, Z-up-OBJ
+in nativen cm bereitstellen. Keine Waffe/Helm oder fremden Anbauteile.
+~~~powershell
+node tools/metin2-playtest.js "C:\Export\house.metin2.preview.html" "C:\Export\house.metin2.amphycol" $playtest --avatar "C:\Export\warrior_novice.obj"
+~~~
+Die tatsächliche Modellhöhe bleibt unverändert; Fuß-Pivot wird zur
+Darstellung auf den Controller-Root gesetzt. Ohne Avatar wird die
+Kollisionskapsel bewegt. Der Avatar ist statisch/untexturiert und wird
+nur gedreht/verschoben; keine Laufanimation. Die echte Controller-
+Kapsel bleibt unverändert und entspricht dem lokal gebauten Profil.
+Bekannte gemeinsame Controller-Grenzen (Treppen, Rampen, dünne Decken)
+werden nicht durch den Viewer umgangen. Echte Ingame-/Mehrspieler-
+Verifikation bleibt Teil des getrennten Physikprojekts.
+
+## 8. Batch und Validierung
+
+Mehrere Modelle im modernen Models-Tab auswählen und gemeinsam als OBJ
+exportieren. Der Profilexport läuft pro Asset, Fehler sind im normalen
+Exportstatus sichtbar.
+
+Bereits vorhandene .metin2.phys.obj in einem Verzeichnis nachträglich
+konvertieren (rekursiv, ohne ursprüngliche Asset-Dateien zu ändern):
+~~~powershell
+node tools/metin2-batch.js "C:\Export" $generator
+node tools/metin2-batch.js "C:\Export" $generator --execute
+~~~
+Ohne --execute ist es ein Dry-Run. JSON nennt would-convert,
+skipped-existing, converted, failed. Kein Überschreiben.
+
+Unabhängige Reader-Kontrolle:
+~~~powershell
+& $validator validate "C:\Export\rock.metin2.amphycol"
+& $validator inspect "C:\Export\rock.metin2.amphycol"
+~~~
+Der .collision.json-Bericht enthält Quell-/Zielabmessungen, Transform,
+WMO-Flags und Face-Indizes, ausgewählte Doodad-Instanzen, DDS-Header-
+Validierung, optionales GR2-Ergebnis und Hinweise. Der native Exact-
+Importer vergleicht Float32-Vertices/Indices nach Readback. Keine
+Behauptung, ungemessene Höhen-/Laufbarkeitsmetriken seien null Fehler.
+Ducky lädt die gleichnamige .gr2/.amphycol-Paarung, sofern die native
+GR2-Kompatibilität gegeben ist. Keine erneute Skalierung beim Import.
+
+## 9. Tests und Abnahmeliste
 
 ~~~powershell
-node --test tests/metin2-export.test.js tests/metin2-export.integration.test.js
+$tests = Get-ChildItem .\tests\metin2-*.test.js | Select-Object -ExpandProperty FullName
+node --test @tests
+$env:M2_AMPHYCOL_GENERATOR = $generator
+$env:M2_GR2_WRITER_ROOT = "C:\DeinPfad\blendergranny"
+$env:M2_PYTHON = (Get-Command python.exe).Source
+node --test @tests
 ~~~
-Für den optionalen echten Generator-Test:
-~~~powershell
-$env:M2_AMPHYCOL_GENERATOR = "C:\Tools\m2-collision-generator.exe"
-node --test tests/metin2-export.test.js tests/metin2-export.integration.test.js
-~~~
-Der echte Test verlangt auch amphycol-converter.exe im gleichen Ordner.
-Ohne gesetzte Variable ist dieser Test ausdrücklich SKIP.
+Die optionalen realen Generator-/GR2-Tests sind ohne gesetzte Variable
+SKIP, nicht PASS. Für den Generator-Test muss der Validator neben der
+Generator-EXE liegen. Synthetische Assertions und Syntaxprüfung in der
+Autoren-Sitzung sind kein vollständiger Node/NW.js/C++-Build.
 
-In der Autoren-Sitzung: 13 synthetische Geometrie-Assertions wurden mit
-denselben JavaScript-Funktionen erfolgreich ausgeführt (Achsen, Skalierung,
-Pivot, Rotationen, Winding, Hidden Collision, Flag-Filter, fehlerhafte
-Indices, fehlende Flags, leere Kollision und unveränderte Quellarrays).
-Die erneut direkt vom gepushten Commit geladenen Funktionen bestanden dieselben 13 Assertions. Die geänderten JavaScript-Dateien wurden zusätzlich syntaktisch geparst. Die Node-Dateisystemtests, der externe Generator, der echte Windows/NW.js-
-Build, GUI, WoW-Asset-Abnahme, Ducky/GR2 und Jolt-Ingame sind noch nicht
-ausgeführt. Diese Anleitung ist kein Release- oder 1:1-Freigabenachweis.
+Manuelle Abnahme:
+1. Einfaches M2 mit Originalkollision, Skalierung 90, X-Ray.
+2. M2 ohne Originalkollision: kein erfundenes Mesh.
+3. WMO-Haus mit Innenraum/Treppe; WMO-Brücke über/unter; versteckte Flächen.
+4. Doodad-Set: eine Instanz mit Rotation und Skalierung; deaktivierter Set.
+5. Moderne WMO mit MPY2/MOVX.
+6. Texconv DXT5 mit sichtbarem Alpha, vollständige Mipchain, DDS im Client.
+7. Statisches GR2 in Ducky und echtem Client, Maße/Pivot und Materialpfade.
+8. Playtest: Spawn, Wand, Tür, Stufe, Steigung, Brücke, Kanten.
+9. Wiederholter Export, kein Überschreiben, Fehler bei fehlender EXE.
+10. Mehrfachauswahl und Batch-Dry-Run; Fehler isoliert behandeln.
 
-## 8. Fehlerbehebung
+## 10. Bekannte Grenzen / Fehlerbehebung
 
-- Generator not found: absoluten Pfad zum m2-collision-generator.exe
-  kontrollieren. Nicht die amphycol-converter.exe auswählen.
-- MOPY missing/mismatched / MPY2/MOVX: nicht unterstützte WMO-Geometrie.
-  Bericht und Asset-ID notieren; kein Fallback auf Render-Mesh.
-- Existing output: anderes Ausgabeverzeichnis wählen oder eigene alte
-  Profil-Dateien bewusst sichern/entfernen.
-- Generator failed / timeout: zunächst nur .phys.obj exportieren und
-  den Generator separat testen. Große Meshes können sehr langsam sein.
-- Modell liegt auf der Seite: in der Importsoftware keine zweite
-  Y-Up/Z-Up-Umrechnung vornehmen. Das Profil liefert Z-Up.
-- Modell und Kollision passen nach GR2 nicht: GR2-Import/Export-Transformation
-  mit der .collision.json vergleichen, nicht nur die Kollision skalieren.
-- Native Buildfehler: Node, Bun, Python, C++ Build Tools, SDK und
-  node-gyp prüfen. Build-Log aufbewahren. Nicht die Originalinstallation
-  überschreiben.
-
-## Nächste Schritte
-
-Native Windows- und echte Asset-Tests; WMO-Doodad-Instanzen und moderne
-WMO-Varianten; bessere Generator-Anbindung für große Meshes; visuelle
-Kollisionsvorschau und benannte Profile; später eigenständige GR2/DDS-
-Pipeline und Jolt-Playtest mit steuerbarem Charakter. Keine Produktions-
-oder Metin2-Server-Änderung. MIT-Lizenzhinweise des Upstreams bleiben erhalten.
-Die Rechte an exportierten Spiel-Assets sind separat zu beachten.
+- Native Windows/NW.js-Build und C++-Build hier nicht ausgeführt.
+- Echte WoW-/Metin2-Assets und lizenzierte lokale Runtime fehlen in der
+  Autoren-Umgebung; kein Nachweis echter GR2-Client-Kompatibilität.
+- Der optionale GR2-Writer ist experimentell und kann Modelle ablehnen.
+  Bei Fehlern zuerst OBJ + AMPHYCOL exportieren, nicht Daten als
+  vermeintlich gültiges GR2 umbenennen.
+- Fehlende EXE: absolute Pfade und Settings prüfen. Keine alte MDATR-
+  Converter-EXE als Generator wählen.
+- WMO Missing MOPY/MPY2 / MODR: Quelle nicht vollständig unterstützt;
+  kein Render-Mesh-Fallback als "Originalkollision".
+- Buildfehler: Node/Bun/Python/VS/SDK/node-gyp prüfen. Logs aufbewahren.
+- Sehr große Assets: schneller Exact-Importer statt quadratischer
+  Oberflächenmetrik; Ausgangsgeometrie auf Größe prüfen.
+- Falsche GR2-Maße: keine zweite Achsen-/Skalierungsanpassung im Viewer;
+  .collision.json und .gr2.json prüfen.
+- Character Mesh bleibt optional, keine automatische Beschaffung
+  proprietärer GR2-Dateien und keine Animation.
+- Sicherheit: Originalassets und Codex-Branch unverändert, keinerlei
+  Live-Server-Änderung. Nur lokal autorisierte Assets verwenden.
