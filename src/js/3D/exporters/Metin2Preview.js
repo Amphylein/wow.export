@@ -55,7 +55,8 @@ function viewer(){
  const wireMesh=buffer(data.collision.vertices,data.collision.triangles,true);
  const colSolid=buffer(data.collision.vertices,data.collision.triangles,false);
  const avatarMesh=playtest?.avatar?buffer(playtest.avatar.vertices,playtest.avatar.triangles,false):null;
- let playState=null,heading=0,spawnArmed=false,requesting=false,playMessage='Click Spawn, then a walkable surface. WASD to move.';
+ const floorMesh=playtest?.floor?(()=>{const [x,y,z]=playtest.floor.center,e=playtest.floor.extent;return buffer([x-e,y-e,z,x+e,y-e,z,x+e,y+e,z,x-e,y+e,z],[0,1,2,0,2,3],false);})():null;
+ let playState=null,heading=0,spawnArmed=false,requesting=false,playMessage='Click Spawn, then a walkable surface. WASD to move.'+(playtest?.floor?' Temporary floor active.':'');
  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
  for(const points of [data.render.vertices,data.collision.vertices]){
   for(let i=0;i<points.length;i++){const a=i%3;min[a]=Math.min(min[a],points[i]);max[a]=Math.max(max[a],points[i]);}
@@ -91,13 +92,14 @@ function viewer(){
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
   gl.viewport(0,0,w,h);gl.clearColor(0.075,0.09,0.11,1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
   const right=[Math.cos(yaw),Math.sin(yaw),0];
-  const up=[-Math.sin(yaw)*Math.sin(pitch),Math.cos(yaw)*Math.sin(pitch),Math.cos(pitch)];
-  const forward=[Math.sin(yaw)*Math.cos(pitch),-Math.cos(yaw)*Math.cos(pitch),Math.sin(pitch)];
+  const up=[Math.sin(yaw)*Math.sin(pitch),-Math.cos(yaw)*Math.sin(pitch),Math.cos(pitch)];
+  const forward=[Math.sin(yaw)*Math.cos(pitch),-Math.cos(yaw)*Math.cos(pitch),-Math.sin(pitch)];
   const extent=radius*1.35/zoom,aspect=w/h;
   gl.uniform3fv(loc.center,center.map((x,i)=>x+pan[i]));gl.uniform3fv(loc.right,right);gl.uniform3fv(loc.up,up);gl.uniform3fv(loc.forward,forward);
   gl.uniform2f(loc.extent,extent*Math.max(1,aspect),extent*Math.max(1,1/aspect));gl.uniform1f(loc.depth,radius*10);
   gl.enable(gl.DEPTH_TEST);gl.depthMask(true);gl.disable(gl.BLEND);
-  if(byId('model').checked)draw(solidMesh,[0.65,0.70,0.77,1],true);
+  if(floorMesh)draw(floorMesh,[0.25,0.28,0.32,1],true);
+  if(byId('model').checked){gl.enable(gl.POLYGON_OFFSET_FILL);gl.polygonOffset(1,1);draw(solidMesh,[0.65,0.70,0.77,1],true);gl.disable(gl.POLYGON_OFFSET_FILL);}
   if(byId('xray').checked)gl.disable(gl.DEPTH_TEST);
   if(byId('collision').checked){
    if(byId('surface').checked){gl.enable(gl.BLEND);gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA);gl.depthMask(false);draw(colSolid,[0.15,0.9,0.5,0.2],true);gl.disable(gl.BLEND);gl.depthMask(true);}
@@ -140,7 +142,7 @@ function viewer(){
   canvas.addEventListener('click',e=>{
    if(!spawnArmed)return;spawnArmed=false;
    const rect=canvas.getBoundingClientRect(),nx=2*(e.clientX-rect.left)/rect.width-1,ny=1-2*(e.clientY-rect.top)/rect.height;
-   const right=[Math.cos(yaw),Math.sin(yaw),0],up=[-Math.sin(yaw)*Math.sin(pitch),Math.cos(yaw)*Math.sin(pitch),Math.cos(pitch)],forward=[Math.sin(yaw)*Math.cos(pitch),-Math.cos(yaw)*Math.cos(pitch),Math.sin(pitch)];
+   const right=[Math.cos(yaw),Math.sin(yaw),0],up=[Math.sin(yaw)*Math.sin(pitch),-Math.cos(yaw)*Math.sin(pitch),Math.cos(pitch)],forward=[Math.sin(yaw)*Math.cos(pitch),-Math.cos(yaw)*Math.cos(pitch),-Math.sin(pitch)];
    const aspect=rect.width/rect.height,extent=radius*1.35/zoom,depth=radius*10;
    const origin=center.map((v,i)=>v+pan[i]+right[i]*nx*extent*Math.max(1,aspect)+up[i]*ny*extent*Math.max(1,1/aspect)-forward[i]*depth);
    send('ray',[...origin,...forward.map(v=>v*depth*2)]);

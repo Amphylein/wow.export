@@ -13,3 +13,11 @@ set_target_properties(Metin2AssetPlaytest PROPERTIES OUTPUT_NAME m2-asset-playte
 if(MSVC)
  set_property(TARGET Metin2AssetPlaytest PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
+
+add_executable(Metin2AssetCollisionImport AssetCollisionImport.cpp)
+target_link_libraries(Metin2AssetCollisionImport PRIVATE M2PhysicsLib)
+target_compile_features(Metin2AssetCollisionImport PRIVATE cxx_std_20)
+set_target_properties(Metin2AssetCollisionImport PROPERTIES OUTPUT_NAME m2-asset-collision-import)
+if(MSVC)
+ set_property(TARGET Metin2AssetCollisionImport PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
