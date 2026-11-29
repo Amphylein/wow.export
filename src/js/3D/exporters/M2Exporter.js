@@ -13,6 +13,7 @@ const BLPFile = require('../../casc/blp');
 const M2Loader= require('../loaders/M2Loader');
 const SKELLoader = require('../loaders/SKELLoader');
 const OBJWriter = require('../writers/OBJWriter');
+const Metin2Export = require('./Metin2Export');
 const MTLWriter = require('../writers/MTLWriter');
 const STLWriter = require('../writers/STLWriter');
 const JSONWriter = require('../writers/JSONWriter');
@@ -716,11 +717,13 @@ class M2Exporter {
 	 * @param {ExportHelper} helper
 	 * @param {Array} fileManifest
 	 */
-	async exportAsOBJ(out, exportCollision = false, helper, fileManifest) {
+	async exportAsOBJ(out, exportCollision = false, helper, fileManifest, metin2Profile = false) {
 		await this.m2.load();
 		const skin = await this.m2.getSkin(0);
 
 		const config = core.view.config;
+		if (metin2Profile && (this.posedVertices || this.equipmentModels?.length))
+			throw new Error('Metin2 static export requires bind pose and no equipment');
 		const exportMeta = core.view.config.exportM2Meta;
 		const exportBones = core.view.config.exportM2Bones;
 
@@ -897,6 +900,11 @@ class M2Exporter {
 
 			await phys.write(config.overwriteFiles);
 			fileManifest?.push({ type: 'PHYS_OBJ', fileDataID: this.fileDataID, file: phys.out });
+		}
+		if (metin2Profile) {
+			const files = await Metin2Export.exportStatic(out, obj, Metin2Export.m2Collision(this.m2), config, helper,
+				{ type: 'M2', fileDataID: this.fileDataID, warnings: ['Collision is the original model collision, independent of the selected visual geosets.'] });
+			for (const file of files) fileManifest?.push({ type: 'METIN2', fileDataID: this.fileDataID, file });
 		}
 	}
 

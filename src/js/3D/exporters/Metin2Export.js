@@ -1,0 +1,254 @@
+/*!
+ wow.export extension - Metin2 static asset export
+ License: MIT (see repository LICENSE)
+ */
+const fs = require('fs');
+const fsp = fs.promises;
+const path = require('path');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
+const run = promisify(execFile);
+
+function checkMesh(verts,indices,label) {
+ if(!verts || !indices || verts.length%3 || indices.length%3) throw new Error(label+': missing or malformed triangle data');
+ if(verts.length>3000000 || indices.length>3000000) throw new Error(label+': exceeds initial one-million vertex/triangle export limit');
+ for(const v of verts) if(!Number.isFinite(v)) throw new Error(label+': non-finite vertex');
+ for(const i of indices) if(!Number.isSafeInteger(i)||i<0||i>=verts.length/3) throw new Error(label+': invalid index');
+}
+
+function numberSetting(value,name,def=0) {
+ if(value===undefined||value===null) value=def;
+ if(value===''||!Number.isFinite(Number(value))) throw new Error('Invalid '+name);
+ return Number(value);
+}
+
+function profileTransform(config,vertices,indices) {
+ checkMesh(vertices,indices,'Render mesh');
+ if(!indices.length) throw new Error('No selected render triangles for Metin2 export');
+ const scale=numberSetting(config.metin2Scale,'scale',1);
+ if(scale<=0||scale>100000) throw new Error('Scale must be positive and at most 100000');
+ const angles=['X','Y','Z'].map(a=>numberSetting(config['metin2Rotation'+a], 'rotation '+a));
+ const [cx,cy,cz]=angles.map(a=>Math.cos(a*Math.PI/180));
+ const [sx,sy,sz]=angles.map(a=>Math.sin(a*Math.PI/180));
+ // Source exporter uses (x, z, -y). Undo this proper rotation, then apply
+ // optional user rotation in target axes (extrinsic X, Y, Z in that order).
+ const rotate=(x,y,z)=>{
+  [y,z]=[-z,y];
+  [y,z]=[cx*y-sx*z,sx*y+cx*z];
+  [x,z]=[cy*x+sy*z,-sy*x+cy*z];
+  return [cz*x-sz*y,sz*x+cz*y,z];
+ };
+ const linear=(x,y,z)=>rotate(x,y,z).map(v=>v*scale);
+ const minimum=[Infinity,Infinity,Infinity],maximum=[-Infinity,-Infinity,-Infinity];
+ for(const index of new Set(indices)) {
+  const p=linear(vertices[3*index],vertices[3*index+1],vertices[3*index+2]);
+  for(let k=0;k<3;k++){minimum[k]=Math.min(minimum[k],p[k]);maximum[k]=Math.max(maximum[k],p[k]);}
+ }
+ const pivotMode=config.metin2Pivot||'original';
+ let pivot=[0,0,0];
+ if(pivotMode==='bottom'||pivotMode==='center'){
+  pivot=minimum.map((v,k)=>(v+maximum[k])/2);
+  if(pivotMode==='bottom')pivot[2]=minimum[2];
+ } else if(pivotMode==='custom'){
+  pivot=['X','Y','Z'].map(a=>numberSetting(config['metin2Pivot'+a], 'pivot '+a));
+ } else if(pivotMode!=='original')throw new Error('Unknown Metin2 pivot mode');
+ const point=(x,y,z)=>linear(x,y,z).map((v,k)=>{
+  const result=Math.fround(v-pivot[k]); // same float32 precision as target codec
+  if(!Number.isFinite(result))throw new Error('Transformed position outside float32 range');
+  return result;
+ });
+ return {scale,angles,pivotMode,pivot,point,normal:rotate,
+  boundsCm:{min:minimum.map((v,k)=>v-pivot[k]),max:maximum.map((v,k)=>v-pivot[k])}};
+}
+
+function safeLine(value) {
+ const s=String(value??'');
+ if(/[\r\n\0]/.test(s))throw new Error('Invalid OBJ name or path');
+ return s;
+}
+
+function renderIndices(obj) {
+ const indices=[];
+ for(const m of obj.meshes){
+  const offset=m.vertexOffset||0;
+  if(!Number.isSafeInteger(offset)||offset<0||m.triangles.length%3)throw new Error('Invalid render mesh range');
+  for(const i of m.triangles)indices.push(i+offset);
+ }
+ return indices;
+}
+
+function renderObj(obj,t) {
+ const indices=renderIndices(obj);
+ checkMesh(obj.verts,indices,'Render mesh');
+ const used=Array.from(new Set(indices)).sort((a,b)=>a-b);
+ const indexMap=new Map(used.map((i,n)=>[i,n+1]));
+ const lines=['# Metin2 static asset: centimetres, Z-up','o '+safeLine(obj.name||'Mesh')];
+ if(obj.mtl)lines.push('mtllib '+safeLine(obj.mtl));
+ const normal=!!obj.normals?.length;
+ if(normal && obj.normals.length!==obj.verts.length)throw new Error('Invalid render normals');
+ const layers=obj.uvs||[];
+ for(const layer of layers)if(layer.length!==obj.verts.length/3*2)throw new Error('Invalid render UV array');
+ if(obj.colors && obj.colors.length!==obj.verts.length/3*4)throw new Error('Invalid vertex color array');
+ function numericLine(prefix,values) {
+  if(values.some(v=>!Number.isFinite(v)))throw new Error('Non-finite '+prefix+' value');
+  lines.push(prefix+' '+values.join(' '));
+ }
+ for(const i of used)numericLine('v',t.point(...Array.from(obj.verts.slice(i*3,i*3+3))));
+ if(normal)for(const i of used)numericLine('vn',t.normal(...Array.from(obj.normals.slice(i*3,i*3+3))));
+ if(obj.colors)for(const i of used)numericLine('vc',Array.from(obj.colors.slice(i*4,i*4+4)));
+ for(let k=0;k<layers.length;k++)for(const i of used){
+  const [u,v]=Array.from(layers[k].slice(i*2,i*2+2));
+  numericLine(k===0?'vt':'vt'+(k+1),[u,obj.flip_uvs?1-v:v]);
+ }
+ for(const mesh of obj.meshes){
+  lines.push('g '+safeLine(mesh.name||'Mesh'),'s 1');
+  if(mesh.matName)lines.push('usemtl '+safeLine(mesh.matName));
+  const offset=mesh.vertexOffset||0;
+  const ref=i=>{
+   const n=indexMap.get(i+offset);
+   return normal?n+'/'+(layers.length?n:'')+'/'+n:layers.length?n+'/'+n:String(n);
+  };
+  for(let i=0;i<mesh.triangles.length;i+=3)lines.push('f '+[ref(mesh.triangles[i]),ref(mesh.triangles[i+1]),ref(mesh.triangles[i+2])].join(' '));
+ }
+ return lines.join('\n')+'\n';
+}
+
+function m2Collision(m2) {
+ checkMesh(m2.collisionPositions,m2.collisionIndices,'M2 collision');
+ return [{name:'M2_original',vertices:m2.collisionPositions,indices:m2.collisionIndices,
+  totalTriangles:m2.collisionIndices.length/3,excludedTriangles:0}];
+}
+
+function wmoCollision(group,index,name) {
+ // WMO v17 face selection: explicit collision or an ordinary render face
+ // (not detail-only). Match the documented VMAP selection policy, not MOBA.
+ if((group.flags&0x80)||(group.flags&0x4000000)||String(name).toLowerCase()==='antiportal')
+  return {name:'WMO_'+index,vertices:[],indices:[],skipped:'unreachable/antiportal'};
+ if(group.metin2UnsupportedCollisionChunks)throw new Error('WMO group '+index+': MPY2/MOVX not supported by this exporter');
+ if(!group.indices?.length && !group.vertices?.length)return {name:'WMO_'+index,vertices:[],indices:[],totalTriangles:0,excludedTriangles:0};
+ checkMesh(group.vertices,group.indices,'WMO group '+index);
+ if(!group.materialInfo||group.materialInfo.length!==group.indices.length/3)
+  throw new Error('WMO group '+index+': missing or mismatched MOPY face flags');
+ const indices=[],flagCounts={},sourceFaces=[];
+ for(let i=0;i<group.materialInfo.length;i++){
+  const m=group.materialInfo[i];
+  if(!m||!Number.isInteger(m.flags)||m.flags<0||m.flags>255||!Number.isInteger(m.materialID)||m.materialID<0||m.materialID>255)throw new Error('Invalid MOPY face '+i);
+  if((m.flags&8)!==0||((m.flags&32)!==0&&(m.flags&4)===0)){
+   indices.push(group.indices[i*3],group.indices[i*3+1],group.indices[i*3+2]);
+   sourceFaces.push([i,m.flags,m.materialID]);
+  }
+  flagCounts[m.flags]=(flagCounts[m.flags]||0)+1;
+ }
+ return {name:'WMO_'+index,vertices:group.vertices,indices,totalTriangles:group.indices.length/3,
+  excludedTriangles:group.indices.length/3-indices.length/3,flagCounts,sourceFaces};
+}
+
+function collisionObj(parts,t) {
+ const lines=['# Original selected collision triangles; centimetres, Z-up','o OriginalCollision'];
+ let offset=0,triangles=0;
+ for(const part of parts){
+  checkMesh(part.vertices,part.indices,part.name);
+  if(!part.indices.length)continue;
+  const used=Array.from(new Set(part.indices)).sort((a,b)=>a-b);
+  const map=new Map(used.map((v,i)=>[v,offset+i+1]));
+  for(const i of used)lines.push('v '+t.point(...Array.from(part.vertices.slice(i*3,i*3+3))).join(' '));
+  lines.push('g '+safeLine(part.name));
+  for(let i=0;i<part.indices.length;i+=3)lines.push('f '+[map.get(part.indices[i]),map.get(part.indices[i+1]),map.get(part.indices[i+2])].join(' '));
+  offset+=used.length;triangles+=part.indices.length/3;
+  if(offset>1000000||triangles>1000000)throw new Error('Combined collision exceeds initial export limit');
+ }
+ return {text:lines.join('\n')+'\n',vertices:offset,triangles};
+}
+
+// Optional external codec; no private code or binary is distributed here.
+async function exportStatic(out, obj, parts, config, helper, metadata = {}) {
+ const t = profileTransform(config, obj.verts, renderIndices(obj));
+ const render = renderObj(obj, t);
+ const collision = collisionObj(parts, t);
+ const output = path.resolve(out);
+ const stem = path.basename(output, path.extname(output)) + '.metin2';
+ const directory = path.dirname(output);
+ const names = [stem+'.obj', stem+'.collision.json'];
+ if (collision.triangles) names.push(stem+'.phys.obj');
+ const useGenerator = config.metin2WriteAmphycol !== false && collision.triangles > 0;
+ if (useGenerator) names.push(stem+'.amphycol', stem+'.generator.json');
+ const cancel = () => { if (helper?.isCancelled()) throw new Error('Metin2 export cancelled'); };
+ cancel();
+ await fsp.mkdir(directory, { recursive:true });
+ // Never overwrite Metin2 outputs, even if the ordinary exporter overwrites.
+ for(const name of names) {
+  try { await fsp.lstat(path.join(directory,name)); }
+  catch(e) { if(e.code==='ENOENT') continue; throw e; }
+  throw new Error('Metin2 output already exists: '+name);
+ }
+ const temporary = await fsp.mkdtemp(path.join(directory,'.metin2-export-'));
+ const published = [];
+ try {
+  await fsp.writeFile(path.join(temporary,stem+'.obj'),render,'utf8');
+  if(collision.triangles)await fsp.writeFile(path.join(temporary,stem+'.phys.obj'),collision.text,'utf8');
+  let validation = 'not-run';
+  if(useGenerator) {
+   const executable = String(config.metin2GeneratorPath || process.env.M2_AMPHYCOL_GENERATOR || '').trim();
+   if(!path.isAbsolute(executable))throw new Error('Set an absolute m2-collision-generator executable path in Metin2 settings (or M2_AMPHYCOL_GENERATOR)');
+   if(process.platform==='win32' && path.extname(executable).toLowerCase()!=='.exe')throw new Error('Select the generator .exe, not a script');
+   await fsp.access(executable);
+   const target = path.join(temporary,stem+'.amphycol');
+   const report = path.join(temporary,stem+'.generator.json');
+   cancel();
+   // No shell expansion; all paths are distinct arguments. Exact mode only.
+   try {
+    await run(executable,['exact',path.join(temporary,stem+'.phys.obj'),target,report],{windowsHide:true,timeout:600000,maxBuffer:1024*1024});
+   }catch(e){throw new Error('AMPHYCOL generator failed: '+String(e.stderr||e.message).slice(0,2000));}
+   cancel();
+   const generated = JSON.parse(await fsp.readFile(report,'utf8'));
+   if(generated.source_triangles!==collision.triangles||generated.output_triangles!==collision.triangles||generated.within_budget!==true)
+    throw new Error('Generator report does not match the selected original triangles');
+   const handle=await fsp.open(target,'r');
+   try {
+    const magic=Buffer.alloc(8);
+    const read=await handle.read(magic,0,8,0);
+    if(read.bytesRead!==8||magic.toString('ascii')!=='AMPHYCOL')throw new Error('Invalid AMPHYCOL output magic');
+   }finally{await handle.close();}
+   // The generator already validates the scene when writing. Optional
+   // independent read-back through the official executable next to it.
+   const validator=path.join(path.dirname(executable),process.platform==='win32'?'amphycol-converter.exe':'amphycol-converter');
+   let hasValidator=true;
+   try{await fsp.access(validator);}catch(e){if(e.code!=='ENOENT')throw e;hasValidator=false;}
+   if(hasValidator){
+    try{await run(validator,['validate',target],{windowsHide:true,timeout:120000,maxBuffer:1024*1024});}
+    catch(e){throw new Error('AMPHYCOL reader validation failed: '+String(e.stderr||e.message).slice(0,2000));}
+    validation='reader-validated';
+   }else validation='generator-report-and-magic-only';
+  }
+  const report={version:1,source:metadata,units:'centimetres',axis:'Z-up',scale:t.scale,
+   rotationDegreesXYZ:t.angles,pivotMode:t.pivotMode,pivotBeforeRebaseCm:t.pivot,
+   renderBoundsCm:t.boundsCm,collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
+   amphycolWritten:useGenerator,validation,
+   groups:parts.map(({vertices,indices,...rest})=>({...rest,selectedTriangles:indices.length/3})),
+   warnings:['Static geometry only; no skinning or animation export in this profile.',
+    'Original selected triangles, not proof of WoW/Metin2 movement equivalence.',
+    'AMPHYCOL CLI currently assigns combined Ground/Blocker roles; source face semantics are not equivalent.',
+    'Generator height and false-walkable/blocked fields may be unmeasured. Use the export report for coverage.',
+    ...(collision.triangles?[]:['No original collision triangles; no fake collision was generated.']),
+    ...(metadata.warnings||[])]};
+  await fsp.writeFile(path.join(temporary,stem+'.collision.json'),JSON.stringify(report,null,2)+'\n','utf8');
+  cancel();
+  // Publish a complete set only after successful staging. Exclusive copies
+  // protect pre-existing files; remove only files published by this call.
+  for(const name of names){
+   const dest=path.join(directory,name);
+   // Exclusive creation reserves the destination before copying and permits
+   // cleanup even if a copy subsequently fails.
+   const handle=await fsp.open(dest,'wx');
+   published.push(dest);
+   await handle.close();
+   await fsp.copyFile(path.join(temporary,name),dest);
+  }
+  return published;
+ }catch(e){
+  for(const dest of published.reverse())await fsp.unlink(dest).catch(()=>{});
+  throw e;
+ }finally{await fsp.rm(temporary,{recursive:true,force:true});}
+}
+
+module.exports={profileTransform,renderIndices,renderObj,m2Collision,wmoCollision,collisionObj,exportStatic,checkMesh};

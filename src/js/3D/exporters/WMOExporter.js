@@ -12,6 +12,7 @@ const generics = require('../../generics');
 const BLPFile = require('../../casc/blp');
 const WMOLoader = require('../loaders/WMOLoader');
 const OBJWriter = require('../writers/OBJWriter');
+const Metin2Export = require('./Metin2Export');
 const MTLWriter = require('../writers/MTLWriter');
 const STLWriter = require('../writers/STLWriter');
 const CSVWriter = require('../writers/CSVWriter');
@@ -354,7 +355,9 @@ class WMOExporter {
 	 * @param {ExportHelper} helper
 	 * @param {Array} fileManifest
 	 */
-	async exportAsOBJ(out, helper, fileManifest, split_groups = false) {
+	async exportAsOBJ(out, helper, fileManifest, split_groups = false, metin2Profile = false) {
+		if (metin2Profile && split_groups)
+			throw new Error('Metin2 static export requires combined WMO groups; disable Split WMO Groups');
 		if (split_groups) {
 			await this.exportGroupsAsSeparateOBJ(out, helper, fileManifest);
 			return;
@@ -641,6 +644,19 @@ class WMOExporter {
 
 		await mtl.write(config.overwriteFiles);
 		fileManifest?.push({ type: 'MTL', fileDataID: this.wmo.fileDataID, file: mtl.out });
+
+		if (metin2Profile) {
+			const parts = [];
+			for (let i = 0; i < wmo.groupCount; i++) {
+				if (helper.isCancelled()) return;
+				if (mask && !mask.has(i)) continue;
+				const group = await wmo.getGroup(i);
+				parts.push(Metin2Export.wmoCollision(group, i, wmo.groupNames?.[group.nameOfs]));
+			}
+			const files = await Metin2Export.exportStatic(out, obj, parts, config, helper,
+				{ type: 'WMO', fileDataID: wmo.fileDataID, warnings: ['Root/group geometry only: doodad instances, liquids, and placement CSV are not included or transformed. Do not mix ordinary placement CSV with the Metin2 copy.'] });
+			for (const file of files) fileManifest?.push({ type: 'METIN2', fileDataID: wmo.fileDataID, file });
+		}
 
 		if (core.view.config.exportWMOMeta) {
 			helper.clearCurrentTask();

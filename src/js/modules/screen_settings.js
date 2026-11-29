@@ -164,6 +164,27 @@ module.exports = {
 				</label>
 			</div>
 			<div>
+				<h1>Metin2 Static Asset Export (experimental)</h1>
+				<p>On modern M2/WMO OBJ export, create additional .metin2.obj and original collision files in centimetres, Z-up. WMO doodads and liquids are excluded. Split WMO groups and posed/equipped M2 models are not supported. Existing Metin2 outputs are never overwritten.</p>
+				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2StaticExport"/><span>Enable Metin2 profile</span></label>
+				<p>Scale (target cm per source unit; calibrate, do not assume 35)</p>
+				<input type="number" min="0.0001" max="100000" step="any" v-model.number="$core.view.configEdit.metin2Scale"/>
+				<p>Additional target rotation X / Y / Z (degrees)</p>
+				<input type="number" step="any" v-model.number="$core.view.configEdit.metin2RotationX"/>
+				<input type="number" step="any" v-model.number="$core.view.configEdit.metin2RotationY"/>
+				<input type="number" step="any" v-model.number="$core.view.configEdit.metin2RotationZ"/>
+				<p>Origin after rotation and scale</p>
+				<select v-model="$core.view.configEdit.metin2Pivot"><option value="original">Original</option><option value="bottom">Bottom center</option><option value="center">Center</option><option value="custom">Custom (cm)</option></select>
+				<div v-if="$core.view.configEdit.metin2Pivot === 'custom'">
+					<input type="number" step="any" v-model.number="$core.view.configEdit.metin2PivotX"/>
+					<input type="number" step="any" v-model.number="$core.view.configEdit.metin2PivotY"/>
+					<input type="number" step="any" v-model.number="$core.view.configEdit.metin2PivotZ"/>
+				</div>
+				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2WriteAmphycol"/><span>Write AMPHYCOL using external exact generator</span></label>
+				<p>Absolute path to m2-collision-generator.exe (or M2_AMPHYCOL_GENERATOR environment variable). No executable is bundled.</p>
+				<input type="text" v-model="$core.view.configEdit.metin2GeneratorPath" placeholder="C:\\Tools\\m2-collision-generator.exe"/>
+			</div>
+			<div>
 				<h1>Export Additional UV Layers</h1>
 				<p>If enabled, additional UV layers will be exported for M2/WMO models, included as non-standard properties (vt2, vt3, etc) in OBJ files.</p>
 				<p>Use the wow.export Blender add-on to import OBJ models with additional UV layers.</p>

@@ -387,6 +387,11 @@ const WMOChunkHandlers = {
 		}
 	},
 
+	// Newer geometry chunks are not interpreted by the current OBJ renderer.
+	// The Metin2 profile must refuse them rather than claim complete collision.
+	0x4D505932: function() { this.metin2UnsupportedCollisionChunks = true; }, // MPY2
+	0x4D4F5658: function() { this.metin2UnsupportedCollisionChunks = true; }, // MOVX
+
 	// MOVI (indices) [WMO Group]
 	0x4D4F5649: function(data, chunkSize) {
 		this.indices = data.readUInt16LE(chunkSize / 2);
