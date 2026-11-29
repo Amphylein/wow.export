@@ -86,7 +86,7 @@ In einem neuen Arbeitsordner, nicht über die vorhandene Installation kopieren:
 git clone --branch feature/amphycol-export https://github.com/Amphylein/wow.export.git
 cd wow.export
 bun install --frozen-lockfile
-node --test tests/metin2-export*.test.js
+node --test tests/metin2-export.test.js tests/metin2-export.integration.test.js
 bun build.js win-x64
 ~~~
 
@@ -108,7 +108,7 @@ Spätere Aktualisierungen:
 git status
 git pull --ff-only origin feature/amphycol-export
 bun install --frozen-lockfile
-node --test tests/metin2-export*.test.js
+node --test tests/metin2-export.test.js tests/metin2-export.integration.test.js
 bun build.js win-x64
 ~~~
 Bei lokalen Änderungen zuerst sichern. Keine Upstream-Auto-Updates.
@@ -235,12 +235,12 @@ Generators sind kein Nachweis fehlerfreier Begehbarkeit.
 ## 7. Reproduzierbare Tests / aktueller Status
 
 ~~~powershell
-node --test tests/metin2-export*.test.js
+node --test tests/metin2-export.test.js tests/metin2-export.integration.test.js
 ~~~
 Für den optionalen echten Generator-Test:
 ~~~powershell
 $env:M2_AMPHYCOL_GENERATOR = "C:\Tools\m2-collision-generator.exe"
-node --test tests/metin2-export*.test.js
+node --test tests/metin2-export.test.js tests/metin2-export.integration.test.js
 ~~~
 Der echte Test verlangt auch amphycol-converter.exe im gleichen Ordner.
 Ohne gesetzte Variable ist dieser Test ausdrücklich SKIP.
@@ -249,7 +249,7 @@ In der Autoren-Sitzung: 13 synthetische Geometrie-Assertions wurden mit
 denselben JavaScript-Funktionen erfolgreich ausgeführt (Achsen, Skalierung,
 Pivot, Rotationen, Winding, Hidden Collision, Flag-Filter, fehlerhafte
 Indices, fehlende Flags, leere Kollision und unveränderte Quellarrays).
-Die Node-Dateisystemtests, der externe Generator, der echte Windows/NW.js-
+Die erneut direkt vom gepushten Commit geladenen Funktionen bestanden dieselben 13 Assertions. Die geänderten JavaScript-Dateien wurden zusätzlich syntaktisch geparst. Die Node-Dateisystemtests, der externe Generator, der echte Windows/NW.js-
 Build, GUI, WoW-Asset-Abnahme, Ducky/GR2 und Jolt-Ingame sind noch nicht
 ausgeführt. Diese Anleitung ist kein Release- oder 1:1-Freigabenachweis.
 
