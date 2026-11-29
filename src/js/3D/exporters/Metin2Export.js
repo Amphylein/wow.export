@@ -10,6 +10,7 @@ const { promisify } = require('util');
 const run = promisify(execFile);
 const { measureVertices } = require('./Metin2Measurements');
 const { previewHtml } = require('./Metin2Preview');
+const { prepareTextures, writeGr2 } = require('./Metin2NativeAdapters');
 
 function checkMesh(verts,indices,label) {
  if(!verts || !indices || verts.length%3 || indices.length%3) throw new Error(label+': missing or malformed triangle data');
@@ -176,6 +177,8 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  const directory = path.dirname(output);
  const names = [stem+'.obj', stem+'.collision.json'];
  if(materials?.length)names.push(stem+'.mtl');
+ const writeNativeGr2=config.metin2WriteGr2===true;
+ if(writeNativeGr2)names.push(stem+'.gr2',stem+'.gr2.json');
  const writePreview=config.metin2WritePreview===true;
  if(writePreview)names.push(stem+'.preview.html');
  if (collision.triangles) names.push(stem+'.phys.obj');
@@ -194,8 +197,13 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  const published = [];
  try {
   await fsp.writeFile(path.join(temporary,stem+'.obj'),render,'utf8');
+  const nativeTextures=await prepareTextures(materials,directory,stem,temporary,config,cancel);
+  for(const name of nativeTextures.files){
+   try{await fsp.lstat(path.join(directory,name));}catch(e){if(e.code==='ENOENT'){names.push(name);continue;}throw e;}
+   throw new Error('Metin2 DDS output already exists: '+name);
+  }
   if(writePreview)await fsp.writeFile(path.join(temporary,stem+'.preview.html'),previewHtml(render,collision.text,targetDimensionsCm),'utf8');
-  if(materials?.length)await fsp.writeFile(path.join(temporary,stem+'.mtl'),materials.map(m=>'newmtl '+safeLine(m.name)+'\nillum 1\nmap_Kd '+safeLine(m.file)+'\n').join('\n'),'utf8');
+  if(materials?.length)await fsp.writeFile(path.join(temporary,stem+'.mtl'),nativeTextures.materials.map(m=>'newmtl '+safeLine(m.name)+'\nillum 1\nmap_Kd '+safeLine(m.file)+'\n').join('\n'),'utf8');
   if(collision.triangles)await fsp.writeFile(path.join(temporary,stem+'.phys.obj'),collision.text,'utf8');
   let validation = 'not-run';
   if(useGenerator) {
@@ -231,7 +239,14 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
     validation='reader-validated';
    }else validation='generator-report-and-magic-only';
   }
-  const report={version:1,source:metadata,units:'centimetres',axis:'Z-up',scale:t.scale,
+  let gr2Result=null;
+  if(writeNativeGr2){
+   if(config.modelsExportTextures && !materials?.length)throw new Error('No exported material textures available for GR2; disable textures only for geometry tests');
+   gr2Result=await writeGr2(path.join(temporary,stem+'.obj'),path.join(temporary,stem+'.gr2'),path.join(temporary,stem+'.gr2.json'),nativeTextures.materials,temporary,config,cancel);
+   const triangleCount=selected.length/3;
+   if(gr2Result.outputTriangles!==triangleCount)throw new Error('GR2 triangle count does not match rendered source');
+  }
+  const report={version:2,source:metadata,units:'centimetres',axis:'Z-up',scale:t.scale,gr2:gr2Result,dds:nativeTextures.details,
    rotationDegreesXYZ:t.angles,pivotMode:t.pivotMode,pivotBeforeRebaseCm:t.pivot,
    sourceMeasurement,renderBoundsCm:t.boundsCm,renderDimensionsCm:targetDimensionsCm,renderHeightCm:targetDimensionsCm[2],collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
    amphycolWritten:useGenerator,validation,geometryBudgetCm:useGenerator?0.01:null,
@@ -248,12 +263,9 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
   // protect pre-existing files; remove only files published by this call.
   for(const name of names){
    const dest=path.join(directory,name);
-   // Exclusive creation reserves the destination before copying and permits
-   // cleanup even if a copy subsequently fails.
-   const handle=await fsp.open(dest,'wx');
+   // Same-filesystem hard-link publication is exclusive; no partial file is exposed.
+   await fsp.link(path.join(temporary,name),dest); // exclusive atomic publish on same filesystem
    published.push(dest);
-   await handle.close();
-   await fsp.copyFile(path.join(temporary,name),dest);
   }
   return published;
  }catch(e){

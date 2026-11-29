@@ -1,0 +1,12 @@
+const assert=require('node:assert/strict');
+const {inspectDDS,gameTexturePath,GR2_SCRIPT}=require('../src/js/3D/exporters/Metin2NativeAdapters');
+const fixture=Buffer.alloc(128+16+16+16);
+fixture.write('DDS ',0,'ascii');fixture.writeUInt32LE(124,4);fixture.writeUInt32LE(4,12);fixture.writeUInt32LE(4,16);
+fixture.writeUInt32LE(3,28);fixture.writeUInt32LE(32,76);fixture.write('DXT5',84,'ascii');
+assert.deepEqual(inspectDDS(fixture,'BC3_UNORM'),{width:4,height:4,mips:3,format:'BC3_UNORM'});
+assert.throws(()=>inspectDDS(fixture.subarray(0,128),'BC3_UNORM'),/payload/);
+assert.throws(()=>inspectDDS(fixture,'B8G8R8A8_UNORM'),/BGRA/);
+assert.equal(gameTexturePath('d:\\ymir work\\assets\\','stone.dds'),'d:/ymir work/assets/stone.dds');
+assert.throws(()=>gameTexturePath('../bad','a.dds'),/Invalid/);
+assert.ok(GR2_SCRIPT.includes('roundtripGeometry'));
+console.log('6 native adapter assertions passed');
