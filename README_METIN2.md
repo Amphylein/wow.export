@@ -71,7 +71,7 @@ In einem neuen Ordner (nicht die Originalinstallation ersetzen):
 ~~~powershell
 git clone --branch feature/amphycol-export https://github.com/Amphylein/wow.export.git
 cd wow.export
-bun install --frozen-lockfile
+bun install
 $tests = Get-ChildItem .\tests\metin2-*.test.js | Select-Object -ExpandProperty FullName
 node --test @tests
 bun build.js win-x64
@@ -83,7 +83,7 @@ Die offiziellen Auto-Updates sind im Fork deaktiviert; aktualisiere per Git:
 ~~~powershell
 git status
 git pull --ff-only origin feature/amphycol-export
-bun install --frozen-lockfile
+bun install
 $tests = Get-ChildItem .\tests\metin2-*.test.js | Select-Object -ExpandProperty FullName
 node --test @tests
 bun build.js win-x64
@@ -402,3 +402,16 @@ Manuelle Abnahme:
   proprietärer GR2-Dateien und keine Animation.
 - Sicherheit: Originalassets und Codex-Branch unverändert, keinerlei
   Live-Server-Änderung. Nur lokal autorisierte Assets verwenden.
+
+## Build-Hinweis: Windows-Pfade und Lockfile
+
+Ein realer Windows-Build mit Bun 1.4.5 meldete eine veraltete adm-zip-Revision
+im Upstream-bun.lock und anschließend `gyp: amphy not found` bei einem
+Arbeitsordner mit Leerzeichen. `bun install` aktualisiert das Lockfile lokal;
+der vorliegende Commit generiert kein ungeprüftes Lockfile. Lokale Änderungen
+am Lockfile vor einem späteren Pull prüfen und nicht blind verwerfen.
+Der native Build startet nun Node mit dem aufgelösten node-gyp.js und einem
+Argumentarray ohne Shell; der --nodedir-Pfad bleibt ein einziges Argument.
+Der Fix ist im Quellcode geprüft, der vollständige Windows-Build noch offen.
+Falls weitere Upstream-Tools Pfadprobleme zeigen, vorläufig einen Arbeitsordner
+ohne Leerzeichen verwenden und den konkreten Fehler dokumentieren.

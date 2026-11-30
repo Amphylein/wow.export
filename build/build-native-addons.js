@@ -46,6 +46,8 @@ async function download_headers() {
 	}
 }
 
+let windows_node_gyp_entry = null;
+
 async function patch_delay_load_hook() {
 	const search_paths = [];
 
@@ -76,10 +78,14 @@ async function patch_delay_load_hook() {
 		}
 	}
 
-	if (!hook_path) {
-		log.warn('node-gyp installation not found, cannot patch delay hook');
-		return;
-	}
+	if (!hook_path)
+		throw new Error('node-gyp installation not found; run npm install -g node-gyp');
+
+	// Use the very same installation as the patched NW.js delay hook.
+	// Launch its JavaScript entry with Node directly, not the .cmd shim.
+	windows_node_gyp_entry = resolve(hook_path, '../../bin/node-gyp.js');
+	if (!existsSync(windows_node_gyp_entry))
+		throw new Error(`node-gyp entry not found: ${windows_node_gyp_entry}`);
 
 	log.info('Patching delay load hook at *%s*...', hook_path);
 	const response = await fetch(delay_hook_url);
@@ -189,10 +195,14 @@ function rebuild_addon(addon_dir) {
 		`--nodedir=${node_dir}`
 	];
 
-	execFileSync('node-gyp', [...args, `--arch=${target_arch}`], {
+	const command = process.platform === 'win32' ? 'node' : 'node-gyp';
+	if (process.platform === 'win32' && !windows_node_gyp_entry)
+		throw new Error('node-gyp entry was not resolved');
+	const argv = process.platform === 'win32' ? [windows_node_gyp_entry, ...args, `--arch=${target_arch}`] : [...args, `--arch=${target_arch}`];
+	execFileSync(command, argv, {
 		cwd: addon_dir,
 		stdio: 'inherit',
-		shell: true,
+		shell: false,
 		env: {
 			...process.env,
 			npm_config_runtime: 'node-webkit',
