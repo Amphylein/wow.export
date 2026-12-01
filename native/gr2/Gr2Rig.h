@@ -108,12 +108,62 @@ struct Rig {
             for(size_t j=0;j<N;++j)require(data->Controls[i*N+j]==(keys[i].*field)[j],"native rig key mismatch");
         }
     }
+    // Exercise the same native mesh-deformer path as the client. Check the
+    // rest composite for every bone, and compare weighted positions against
+    // the SDK composite matrices at a nonzero animation time.
+    void verifySkinning(const granny_skeleton* skeleton, const granny_mesh* mesh, granny_local_pose* local, bool rest) const {
+        std::unique_ptr<granny_world_pose,decltype(&GrannyFreeWorldPose)> world(GrannyNewWorldPose(count(bones.size())),GrannyFreeWorldPose);
+        require(bool(world),"native skin world pose failed");
+        if(rest)GrannyBuildRestLocalPose(skeleton,0,count(bones.size()),local);
+        GrannyBuildWorldPose(skeleton,0,count(bones.size()),local,nullptr,world.get());
+        const auto* composite=GrannyGetWorldPoseComposite4x4Array(world.get());
+        require(composite!=nullptr,"native composite matrices missing");
+        for(size_t i=0;i<bones.size();++i){
+            const auto* p=GrannyGetWorldPoseComposite4x4(world.get(),count(i));
+            require(p!=nullptr,"native composite bone missing");
+            for(unsigned k=0;k<16;++k){
+                require(std::isfinite(p[k]),"native nonfinite composite");
+                if(rest)require(std::abs(p[k]-(k%5==0?1.f:0.f))<.01f,"native rest composite not identity");
+            }
+        }
+        std::unique_ptr<granny_mesh_binding,decltype(&GrannyFreeMeshBinding)> binding(GrannyNewMeshBinding(mesh,skeleton,skeleton),GrannyFreeMeshBinding);
+        std::unique_ptr<granny_mesh_deformer,decltype(&GrannyFreeMeshDeformer)> deformer(
+            GrannyNewMeshDeformer(GrannyPWNT3432VertexType,GrannyPNT332VertexType,GrannyDeformPositionNormal,GrannyDontAllowUncopiedTail),GrannyFreeMeshDeformer);
+        require(bool(binding)&&bool(deformer),"native skin binding/deformer creation failed");
+        const auto* mapping=GrannyGetMeshBindingToBoneIndices(binding.get());
+        require(mapping&&GrannyGetMeshBindingBoneCount(binding.get())==count(bones.size()),"native skin matrix map mismatch");
+        const auto n=GrannyGetMeshVertexCount(mesh);
+        require(n>0,"native empty weighted mesh");
+        std::vector<granny_pwnt3432_vertex> source(n);
+        std::vector<granny_pnt332_vertex> dest(n);
+        GrannyCopyMeshVertices(mesh,GrannyPWNT3432VertexType,source.data());
+        GrannyDeformVertices(deformer.get(),mapping,reinterpret_cast<const float*>(composite),n,source.data(),dest.data());
+        for(size_t i=0;i<source.size();++i){
+            const auto& v=source[i];double expected[3]{};
+            for(unsigned j=0;j<4;++j){
+                if(!v.BoneWeights[j])continue;
+                require(v.BoneIndices[j]<bones.size(),"native vertex binding out of range");
+                const auto index=mapping[v.BoneIndices[j]];
+                require(index>=0&&index<count(bones.size()),"native mapped bone out of range");
+                const auto* p=GrannyGetWorldPoseComposite4x4(world.get(),index);
+                const double w=double(v.BoneWeights[j])/255.0;
+                for(unsigned k=0;k<3;++k)expected[k]+=w*(double(v.Position[0])*p[k]+double(v.Position[1])*p[4+k]+double(v.Position[2])*p[8+k]+p[12+k]);
+            }
+            for(unsigned k=0;k<3;++k)require(std::isfinite(dest[i].Position[k])&&std::abs(dest[i].Position[k]-expected[k])<.05+std::abs(expected[k])*.0001,"native skinned position mismatch");
+        }
+    }
     void verify(granny_file_info* got,granny_model_instance* instance)const{
         const auto* skeleton=got->Models[0]->Skeleton;
         require(skeleton->BoneCount==count(bones.size())&&got->AnimationCount==count(clips.size())&&got->TrackGroupCount==count(clips.size())&&got->Animations&&got->TrackGroups,"native rig root count mismatch");
         for(size_t i=0;i<bones.size();++i){
             const auto& b=skeleton->Bones[i];require(b.Name&&names[i]==b.Name&&b.ParentIndex==bones[i].ParentIndex,"native bone hierarchy mismatch");
             for(int j=0;j<3;++j)require(b.LocalTransform.Position[j]==bones[i].LocalTransform.Position[j]&&b.InverseWorld4x4[3][j]==-pivots[i][j],"native bind pose mismatch");
+        }
+        require(got->MeshCount>0&&got->Meshes&&got->Meshes[0],"native weighted mesh missing");
+        {
+            std::unique_ptr<granny_local_pose,decltype(&GrannyFreeLocalPose)> rest(GrannyNewLocalPose(count(bones.size())),GrannyFreeLocalPose);
+            require(bool(rest),"native rest pose creation failed");
+            verifySkinning(skeleton,got->Meshes[0],rest.get(),true);
         }
         for(size_t i=0;i<clips.size();++i){
             const auto& expected=clips[i];auto* a=got->Animations[i];
@@ -156,6 +206,7 @@ struct Rig {
             GrannySetControlRawLocalClock(control.get(),middle);
             require(GrannySampleSingleModelAnimation(instance,control.get(),0,count(bones.size()),pose.get()),"native animation midpoint sample failed");
             checkPose(middle);
+            if(i==0)verifySkinning(skeleton,got->Meshes[0],pose.get(),false);
         }
     }
 };
