@@ -84,12 +84,13 @@ async function writeGr2(input,output,report,materials,temporary,config,cancel){
    throw new Error('GR2 material textures must be DDS; enable DDS conversion (or explicitly allow other texture types)');
   const table=path.join(temporary,'gr2-materials.tsv');
   const field=value=>{const s=String(value??'');if(/[\t\r\n\0]/.test(s))throw new Error('Invalid material table field');return s;};
-  await fsp.writeFile(table,materials.map(m=>[m.name,m.gr2Texture,m.textureSize?.[0]||0,m.textureSize?.[1]||0,m.fxMode??-1,m.fxFlags??0,m.fxUV??''].map(field).join('\t')).join('\n'),'utf8');
+  await fsp.writeFile(table,materials.map(m=>[m.name,m.gr2Texture,m.textureSize?.[0]||0,m.textureSize?.[1]||0,m.fxMode??-1,m.fxFlags??0,m.fxUV??'',...(m.fxColor?[m.fxColor]:[])].map(field).join('\t')).join('\n'),'utf8');
   cancel();
   await runTool(native,[input,table,output,report],600000);
   const result=JSON.parse(await fsp.readFile(report,'utf8'));
   if(result.backend!=='granny-sdk'||result.nativeDecoder!=='native-read-pass'||result.nativeModel!=='pass'||result.staticStructure!=='pass'||result.roundtripGeometry!=='pass'||result.modelCount!==1||result.skeletonCount!==1||result.sourceTriangles!==result.outputTriangles||!Number.isSafeInteger(result.outputTriangles)||result.outputTriangles<=0)
    throw new Error('Native Granny SDK readback failed');
+  if(materials.some(m=>m.fxColor)&&!(result.animatedColorMeshCount>0))throw new Error('Native converter did not preserve animated color; rebuild it');
   if(!(await fsp.stat(output)).size)throw new Error('Native converter produced no GR2');
   cancel();return result;
  }

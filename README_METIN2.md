@@ -510,3 +510,13 @@ its dedicated source PNGs with the requested alpha channels instead of reusing
 shared PNGs, and reports exact material-to-texture bindings. Existing sequential
 DDS are not deleted or overwritten. UV animation is separately opt-in (default
 false) while validating static materials. Re-export and restart the editor.
+
+## Embedded animated color and opacity (experimental)
+
+Enable Preserve WoW material FX and Experimental: animate WoW color, opacity
+and texture weight to include M2 RGB, fixed-point alpha and texture-weight tracks
+in M2FXColor material ExtendedData. Only loaded idle/global step and linear tracks
+are supported. This option is independent of UV animation and off by default.
+Rebuild both the native GR2 converter and the shared EterGrnLib before testing.
+The report includes animatedColorMeshCount and per-material animatedColor.
+No particles, ribbons, skeletal or billboard animation are introduced by this change.
