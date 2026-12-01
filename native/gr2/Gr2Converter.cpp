@@ -81,10 +81,13 @@ struct Mesh {
     granny_bone_binding boneBinding{};
     granny_mesh mesh{};
 };
+#pragma pack(push,4)
+struct FxData { granny_int32 version=1, mode=-1, flags=0; const char* uv=nullptr; };
+#pragma pack(pop)
 struct Material {
-    std::string name,filename,diffuseName;
+    std::string name,filename,diffuseName,uvAnimation;
     int width=0,height=0;
-    struct FxData { granny_int32 version=1, mode=-1, flags=0; } fx;
+    FxData fx;
     granny_texture texture{};
     granny_material material{};
     granny_material diffuse{};
@@ -92,23 +95,25 @@ struct Material {
 };
 using Materials=std::map<std::string,Material>;
 static granny_data_type_definition FxType[]={
-    {GrannyInt32Member,"M2FXVersion"},{GrannyInt32Member,"M2FXBlend"},{GrannyInt32Member,"M2FXFlags"},{GrannyEndMember}
+    {GrannyInt32Member,"M2FXVersion"},{GrannyInt32Member,"M2FXBlend"},{GrannyInt32Member,"M2FXFlags"},{GrannyStringMember,"M2FXUV"},{GrannyEndMember}
 };
-static_assert(sizeof(Material::FxData)==12,"FX data layout");
+static_assert(sizeof(FxData)==12+sizeof(const char*),"FX data layout");
 static Materials readMaterials(const fs::path& p) {
     Materials result; auto f=input(p); std::string line;
     while(std::getline(f,line)) {
         if(!line.empty()&&line.back()=='\r')line.pop_back();
-        std::array<std::string,6> a;
+        std::vector<std::string> a;
         size_t start=0;
-        for(int i=0;i<5;i++){auto end=line.find('\t',start);require(end!=std::string::npos,"invalid material table");a[i]=line.substr(start,end-start);start=end+1;}
-        a[5]=line.substr(start);
-        require(!a[0].empty()&&a[5].find('\t')==std::string::npos,"invalid material record");
-        Material m; m.name=a[0];m.filename=a[1];m.width=std::stoi(a[2]);m.height=std::stoi(a[3]);m.fx.mode=std::stoi(a[4]);m.fx.flags=std::stoi(a[5]);
+        for(;;){auto end=line.find('\t',start);a.push_back(line.substr(start,end==std::string::npos?end:end-start));if(end==std::string::npos)break;start=end+1;}
+        require((a.size()==4||a.size()==6||a.size()==7)&&!a[0].empty(),"invalid material record");
+        if(a.size()==4){a.push_back("-1");a.push_back("0");}
+        if(a.size()==6)a.push_back("");
+        Material m; m.name=a[0];m.filename=a[1];m.width=std::stoi(a[2]);m.height=std::stoi(a[3]);m.fx.mode=std::stoi(a[4]);m.fx.flags=std::stoi(a[5]);m.uvAnimation=a[6];
+        require(m.uvAnimation.size()<=131072,"FX UV track too large");
         require(m.fx.mode>=-1&&m.fx.mode<=13&&m.fx.mode!=11&&m.fx.flags>=0&&m.fx.flags<=15,"invalid FX metadata");
         require(m.width>=0&&m.height>=0&&m.width<=16384&&m.height<=16384,"invalid texture dimensions");
         auto it=result.find(m.name);
-        if(it!=result.end())require(it->second.filename==m.filename&&it->second.width==m.width&&it->second.height==m.height&&it->second.fx.mode==m.fx.mode&&it->second.fx.flags==m.fx.flags,"conflicting material records");
+        if(it!=result.end())require(it->second.filename==m.filename&&it->second.width==m.width&&it->second.height==m.height&&it->second.fx.mode==m.fx.mode&&it->second.fx.flags==m.fx.flags&&it->second.uvAnimation==m.uvAnimation,"conflicting material records");
         else result.emplace(m.name,std::move(m));
     }
     return result;
@@ -166,7 +171,7 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     }
     for(auto& [key,m]:materials){
         m.material.Name=m.name.c_str();
-        if(m.fx.mode>=0){m.material.ExtendedData.Type=FxType;m.material.ExtendedData.Object=&m.fx;}
+        if(m.fx.mode>=0){m.fx.uv=m.uvAnimation.empty()?nullptr:m.uvAnimation.c_str();m.material.ExtendedData.Type=FxType;m.material.ExtendedData.Object=&m.fx;}
         if(!m.filename.empty()){
             m.texture.FromFileName=m.filename.c_str();
             m.texture.TextureType=GrannyColorMapTextureType;
@@ -258,9 +263,9 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
         auto& expected=materials.at(src.material);
         if(expected.fx.mode>=0){
             require(mat->ExtendedData.Type&&mat->ExtendedData.Object,"native FX metadata missing");
-            Material::FxData actual{};actual.version=0;
+            FxData actual{};actual.version=0;
             GrannyConvertSingleObject(mat->ExtendedData.Type,mat->ExtendedData.Object,FxType,&actual,nullptr);
-            require(actual.version==1&&actual.mode==expected.fx.mode&&actual.flags==expected.fx.flags,"native FX metadata mismatch");
+            require(actual.version==1&&actual.mode==expected.fx.mode&&actual.flags==expected.fx.flags&&expected.uvAnimation==(actual.uv?actual.uv:""),"native FX metadata mismatch");
         }
         if(!expected.filename.empty()){
             auto* t=GrannyGetMaterialTextureByType(mat,GrannyDiffuseColorTexture);

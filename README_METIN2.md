@@ -490,3 +490,10 @@ Otherwise the explicit local directory is used (e.g. a development pack folder).
 DDS remain in the normal export bundle as well. Existing identical DDS are reused;
 conflicting files fail without overwriting. New mirrored files are rolled back if
 export publication fails. This setting is opt-in.
+
+M2 first idle (ID 0, variation 0; first animation fallback) and global-loop
+UV translation/rotation/scaling tracks now have an initial embedded timeline
+implementation. Only loaded step/linear source tracks, up to 512 keys per track,
+are accepted. Unsupported tracks are listed in the FX report. Client uses a
+shared clock for these ambient loops. No skeletal, particle, ribbon, per-instance
+animation selection, animated color/opacity or billboard support yet.
