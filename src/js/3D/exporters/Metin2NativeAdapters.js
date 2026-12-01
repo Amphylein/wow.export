@@ -7,6 +7,7 @@ const fs=require('fs');
 const fsp=fs.promises;
 const path=require('path');
 const {createHash}=require('node:crypto');
+const {rootsFor,chooseTexture}=require('./Metin2TextureStore');
 const {execFile}=require('child_process');
 const {promisify}=require('util');
 const exec=promisify(execFile);
@@ -46,7 +47,8 @@ async function runTool(executable,args,timeout){
 // Content-address the actual DDS bytes, never reuse a sequential name for different pixels.
 function ddsIdentity(data){return 'm2tex_'+createHash('sha256').update(data).digest('hex')+'.dds';}
 async function prepareTextures(materials,directory,stem,temporary,config,cancel){
- const out=[],files=[],details=[],seen=new Map();
+ const out=[],files=[],details=[],seen=new Map(),claimed=new Map();
+ const roots=config.metin2WriteDDS&&materials?.length?await rootsFor(directory,config):[];
  const format=config.metin2DDSFormat||'BC3_UNORM';
  if(!['BC3_UNORM','B8G8R8A8_UNORM'].includes(format))throw new Error('Unsupported DDS format');
  if(config.metin2WriteDDS && config.modelsExportAlpha!==true)throw new Error('Enable normal model alpha export before DDS conversion');
@@ -64,18 +66,19 @@ async function prepareTextures(materials,directory,stem,temporary,config,cancel)
    await fsp.copyFile(input,source,fs.constants.COPYFILE_EXCL);
    const exe=String(config.metin2TexconvPath||process.env.M2_TEXCONV||'').trim();
    await runTool(exe,['-f',format,'-m','0','-o',temporary,source],120000);
-   const data=await fsp.readFile(target),info=inspectDDS(data,format);
+   const data=await fsp.readFile(target);inspectDDS(data,format);
    await fsp.unlink(source);
-   const name=ddsIdentity(data),final=path.join(temporary,name);
-   if(files.includes(name))await fsp.unlink(target);
-   else{await fsp.rename(target,final);files.push(name);}
+   const chosen=await chooseTexture({material,input,format,data,roots,claimed,inspect:inspectDDS});
+   const {name,entry,info,sha256,status}=chosen;
+   if(!files.includes(name)){await fsp.writeFile(path.join(temporary,name),chosen.data,{flag:'wx'});files.push(name);}
+   await fsp.unlink(target);
    seen.set(input,{name,...info});
-   details.push({source:path.basename(input),file:name,sha256:name.slice(6,-4),...info});
+   details.push({source:path.basename(input),sourceFileDataID:entry.sourceFileDataID,sourceTexturePath:entry.sourceTexturePath,file:name,sourceSha256:entry.sourceSha256,sha256,status,...info});
   }
   const item=seen.get(input);
   out.push({...material,file:item.name,gr2Texture:gameTexturePath(config.metin2TexturePrefix,item.name),textureSize:[item.width,item.height]});
  }
- return {materials:out,files,details};
+ return {materials:out,files,details,roots,entries:[...claimed.values()].map(({name,entry})=>({name,entry}))};
 }
 async function writeGr2(input,output,report,materials,temporary,config,cancel,particles=[],meshMaterials=[]){
  const native=String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim();

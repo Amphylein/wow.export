@@ -23,8 +23,8 @@ class MTLWriter {
 	 * @param {string} name 
 	 * @param {string} file 
 	 */
-	addMaterial(name, file) {
-		this.materials.push({ name, file });
+	addMaterial(name, file, source = {}) {
+		this.materials.push({ ...source, name, file });
 	}
 
 	/**

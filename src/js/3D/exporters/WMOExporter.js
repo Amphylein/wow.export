@@ -194,7 +194,7 @@ class WMOExporter {
 					if (usePosix)
 						texFile = ExportHelper.win32ToPosix(texFile);
 
-					mtl?.addMaterial(matName, texFile);
+					mtl?.addMaterial(matName, texFile, metin2Profile ? {sourceFileDataID:fileDataID,sourceTexturePath:fileName??null} : {});
 					textureMap.set(fileDataID, { matPathRelative: texFile, matPath: texPath, matName });
 
 					// shader 23: use texture2 (first competitive diffuse layer at UV0)
@@ -686,7 +686,7 @@ class WMOExporter {
 						for (const material of localMTL.materials) {
 							const name = 'doodad_'+id+'_'+material.name;
 							rename.set(material.name,name);
-							materials.push({name,file:material.file});
+							materials.push({...material,name});
 						}
 						cache.set(id,{m2:exporter.m2,skin,materialFor:k=>{
 							const unit=skin.textureUnits.find(t=>t.skinSectionIndex===k);

@@ -504,7 +504,8 @@ export while diagnosing compatibility. The native converter accepts the legacy
 
 ## Texture identity regression fix
 
-DDS names are now m2tex_<SHA-256 of DDS bytes>.dds, independent of material order.
+DDS originally used m2tex_<SHA-256 of DDS bytes>.dds. New exports use the
+source-aware naming described below.
 Native Metin2 OBJ export uses file-data IDs for material identities, regenerates
 its dedicated source PNGs with the requested alpha channels instead of reusing
 shared PNGs, and reports exact material-to-texture bindings. Existing sequential
@@ -572,3 +573,23 @@ multi-texture scroll and nonzero compressed gravity are rejected. Fixed-function
 multi-texture composition is experimental, not a reconstruction of the WoW pixel
 shader. Rebuild the client/editor for v2; native converter stores the opaque
 string and does not need a format change. V1 payloads remain readable.
+
+## Source-aware shared DDS library
+
+WoW textures now use a sanitized original BLP basename plus FileDataID, e.g.
+wall_windowabandn_128844.dds (BGRA8 adds _bgra8). Unknown listfile names use
+wow_texture_<FileDataID>; generated textures without a source ID retain content
+hash naming. Material aliases, doodads and particle references use the same
+resolved path. Stable names assume the same listfile basename and DDS format.
+
+When automatic DDS copying is enabled, the configured game directory is the
+shared library. Both export and mirror directories keep a .metin2-texture-index
+folder containing per-DDS original source hashes. Preserve this folder for
+future exports; exclude it from client packing. It is not required by the game.
+A compatible manually edited DDS with matching original provenance is reused,
+including its actual dimensions. Changed upstream DDS bytes receive a deterministic
+_v<hash> suffix, as do untracked conflicting files. Different IDs are intentionally
+separate even when their pixels match, so editing one source does not modify
+another. If local and mirrored copies differ for the same source, export stops
+without overwriting; use a fresh export folder or reconcile the copies first.
+Existing hash-named DDS and old GR2 references are never renamed or deleted.

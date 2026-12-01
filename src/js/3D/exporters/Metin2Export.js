@@ -13,6 +13,7 @@ const { previewHtml } = require('./Metin2Preview');
 const { prepareTextures, writeGr2 } = require('./Metin2NativeAdapters');
 const { bindMaterials } = require('./Metin2FxMaterials');
 const { mirrorDDS } = require('./Metin2DDSMirror');
+const { publishTextureIndex,readRegular } = require('./Metin2TextureStore');
 
 function checkMesh(verts,indices,label) {
  if(!verts || !indices || verts.length%3 || indices.length%3) throw new Error(label+': missing or malformed triangle data');
@@ -214,9 +215,12 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  try {
   await fsp.writeFile(path.join(temporary,stem+'.obj'),render,'utf8');
   const nativeTextures=await prepareTextures(materials,directory,stem,temporary,config,cancel);
+  const reusedLocal=[];
   for(const name of nativeTextures.files){
-   try{await fsp.lstat(path.join(directory,name));}catch(e){if(e.code==='ENOENT'){names.push(name);continue;}throw e;}
-   throw new Error('Metin2 DDS output already exists: '+name);
+   const existing=await readRegular(path.join(directory,name));
+   if(!existing){names.push(name);continue;}
+   if(!existing.equals(await fsp.readFile(path.join(temporary,name))))throw Error('Local DDS conflict (not overwritten): '+name);
+   reusedLocal.push(name);
   }
   if(writePreview)await fsp.writeFile(path.join(temporary,stem+'.preview.html'),previewHtml(render,collision.text,targetDimensionsCm),'utf8');
   if(materials?.length)await fsp.writeFile(path.join(temporary,stem+'.mtl'),nativeTextures.materials.map(m=>'newmtl '+safeLine(m.name)+'\nillum 1\nmap_Kd '+safeLine(m.file)+'\n').join('\n'),'utf8');
@@ -263,7 +267,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    if(gr2Result.outputTriangles!==triangleCount)throw new Error('GR2 triangle count does not match rendered source');
   }
   const ddsMirror=await mirrorDDS(nativeTextures.files,temporary,directory,config,published,cancel);
-  const report={version:2,source:metadata,ddsMirror,units:'centimetres',axis:'Z-up',scale:t.scale,gr2:gr2Result,dds:nativeTextures.details,materialBindings:nativeTextures.materials.map(m=>({name:m.name,texture:m.gr2Texture,fxMode:m.fxMode??null,fxFlags:m.fxFlags??null,animatedUV:!!m.fxUV,animatedColor:!!m.fxColor,billboard:!!m.fxBillboard})),previewWritten:writePreview,
+  const report={version:2,source:metadata,ddsMirror,ddsReusedLocal:reusedLocal,units:'centimetres',axis:'Z-up',scale:t.scale,gr2:gr2Result,dds:nativeTextures.details,materialBindings:nativeTextures.materials.map(m=>({name:m.name,texture:m.gr2Texture,fxMode:m.fxMode??null,fxFlags:m.fxFlags??null,animatedUV:!!m.fxUV,animatedColor:!!m.fxColor,billboard:!!m.fxBillboard})),previewWritten:writePreview,
    rotationDegreesXYZ:t.angles,pivotMode:t.pivotMode,pivotBeforeRebaseCm:t.pivot,
    sourceMeasurement,renderBoundsCm:t.boundsCm,renderDimensionsCm:targetDimensionsCm,renderHeightCm:targetDimensionsCm[2],collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
    amphycolWritten:useGenerator,validation,geometryBudgetCm:useGenerator?0.01:null,
@@ -284,7 +288,8 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    await fsp.link(path.join(temporary,name),dest); // exclusive atomic publish on same filesystem
    published.push(dest);
   }
-  return names.map(name=>path.join(directory,name));
+  await publishTextureIndex(nativeTextures.roots,nativeTextures.entries,published,cancel);
+  return [...new Set([...names,...nativeTextures.files])].map(name=>path.join(directory,name));
  }catch(e){
   for(const dest of published.reverse())await fsp.unlink(dest).catch(()=>{});
   throw e;

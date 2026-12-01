@@ -231,7 +231,7 @@ class M2Exporter {
 					if (usePosix)
 						texFile = ExportHelper.win32ToPosix(texFile);
 
-					mtl?.addMaterial(matName, texFile);
+					mtl?.addMaterial(matName, texFile, metin2Profile ? {sourceFileDataID:texFileDataID,sourceTexturePath:fileName??null} : {});
 					validTextures.set(texFileDataID, {
 						matName: fullTexPaths ? texFile : matName,
 						matPathRelative: texFile,

@@ -213,7 +213,7 @@ module.exports = {
 				<input type="text" v-model="$core.view.configEdit.metin2TexturePrefix" placeholder="Game texture prefix (optional) e.g. d:/ymir work/assets"/>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2MirrorDDS"/><span>Copy DDS to the game texture folder automatically</span></label>
 				<input type="text" v-model="$core.view.configEdit.metin2DDSMirrorDirectory" placeholder="Local DDS folder (blank = absolute game texture prefix)"/>
-				<p>Existing identical DDS are reused. Different files at the destination are never overwritten.</p>
+				<p>DDS use original name + WoW FileDataID. Existing identical or tracked edited DDS are reused; changed source versions get a suffix. Existing files are never overwritten. Keep .metin2-texture-index for edit detection.</p>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2AllowNonDDS"/><span>Allow non-DDS GR2 texture references (not recommended)</span></label>
 				<p>Native SDK output requires successful Granny decode, geometry/material readback and model instantiation. Ducky and actual client rendering still need testing. Raw fallback is experimental. DDS requires upstream textures and alpha export.</p>
 				<p>Absolute path to m2-asset-collision-import.exe (recommended) or m2-collision-generator.exe. Environment fallback: M2_AMPHYCOL_GENERATOR. No executable is bundled.</p>
