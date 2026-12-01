@@ -367,6 +367,8 @@ class M2Loader {
 		// this.data.move(8); // ribbon_emitters
 		// this.data.move(8); // particle_emitters
 		this.metin2EmitterHeaders=require('./M2FxInventory').readEmitterHeaders(this.data,ofs,chunkSize);
+		if(this.metin2EmitterHeaders.particles>0)
+			this.metin2ParticleDefinitions=require('./M2ParticleDefinitions').readParticleDefinitions(this.data,ofs,chunkSize,this);
 		
 		// // if 0x8 is set, textureCombinerCombos
 		// if (this.flags & 0x8)

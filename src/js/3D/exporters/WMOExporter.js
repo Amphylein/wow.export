@@ -661,6 +661,7 @@ class WMOExporter {
 			const render = Metin2Doodads.cloneRender(obj);
 			const materials = mtl.materials.slice();
 			const instanceReport = [];
+			const sourceParticleModels = {};
 			if (config.metin2IncludeDoodads) {
  				const selected = Metin2Doodads.selectedInstances(wmo, doodadSetMask, collisionGroups);
 				const cache = new Map();
@@ -675,6 +676,8 @@ class WMOExporter {
 						if (magic !== constants.MAGIC.MD21) throw new Error('Unsupported doodad format: '+id);
 						const exporter = new M2Exporter(data, [], id);
 						await exporter.m2.load();
+						const particleSource=require('../loaders/M2ParticleDefinitions').particleSource(exporter.m2);
+						if(particleSource)sourceParticleModels[id]=particleSource;
 						const skin = await exporter.m2.getSkin(0);
 						const localMTL = new MTLWriter(mtl.out);
 						const textures = await exporter.exportTextures(path.dirname(out), false, localMTL, helper, false, false, true);
@@ -697,7 +700,7 @@ class WMOExporter {
 				}
 			}
 			const files = await Metin2Export.exportStatic(out, render, parts, config, helper,
-				{ type: 'WMO', fileDataID: wmo.fileDataID, doodadInstances:instanceReport, warnings: ['Selected M2 doodads are baked only when enabled and referenced by selected collision groups. Liquids and the ordinary placement CSV are not transformed. Do not mix the ordinary CSV with the baked Metin2 model.'] },materials);
+				{ type: 'WMO', fileDataID: wmo.fileDataID, doodadInstances:instanceReport, sourceParticleModels, warnings: ['Selected M2 doodads are baked only when enabled and referenced by selected collision groups. Liquids and the ordinary placement CSV are not transformed. Do not mix the ordinary CSV with the baked Metin2 model.'] },materials);
 			for (const file of files) fileManifest?.push({ type: 'METIN2', fileDataID: wmo.fileDataID, file });
 		}
 

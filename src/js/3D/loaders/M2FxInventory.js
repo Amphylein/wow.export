@@ -29,6 +29,7 @@ function summarizeM2Fx(m2){
  }
  return {sourceVersion:m2.version??null,emitters:m2.metin2EmitterHeaders||{status:'unavailable',ribbons:null,particles:null},billboardBones,
   boneCount:bones.length,animationCount:m2.animations?.length??0,
+  particleDecode:m2.metin2ParticleDefinitions?{status:m2.metin2ParticleDefinitions.status,decoded:m2.metin2ParticleDefinitions.records.length,errors:m2.metin2ParticleDefinitions.errors}:null,
   // This is a source inventory, not a claim that any emitter or billboard was exported.
   runtimeSupport:'material-only'};
 }

@@ -538,3 +538,14 @@ The runtime uses the current camera axes and preserves world placement and unifo
 scale. Rest-pose only; cylindrical/mixed-weight/nonplanar or ambiguous frames
 remain static. No particles or bone-animation playback yet. Collision is unchanged.
 The native report includes billboardMeshCount; rebuild converter and EterGrnLib.
+
+## Source particle definition decoder
+
+Extended M2 272/274 particle records are decoded with MD21 bounds, array/key
+budgets, and per-emitter errors. Original position, flags, texture IDs, animation
+tracks and lifetime curves are retained in the collision report's sourceParticles
+(M2) or sourceParticleModels (WMO, once per source model ID), without modifying
+render/collision geometry. External animation slots are explicitly marked;
+raw packed values and source coordinates are retained. This is diagnostic/source
+data only: no particle texture dependency publication, GR2 embedding or runtime
+simulation yet. Unknown versions or malformed records never block static export.
