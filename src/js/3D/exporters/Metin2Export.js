@@ -171,6 +171,12 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  const selected = renderIndices(obj);
  const sourceMeasurement = measureVertices(obj.verts, selected, 'Y');
  const t = profileTransform(config, obj.verts, selected);
+ let rig=null;
+ if(config.metin2WriteRig===true&&metadata.type==='M2'){
+  if(!config.metin2WriteGr2||!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim())throw Error('Native bone animation requires the native GR2 converter');
+  if(config.metin2Billboards||config.metin2Particles)throw Error('Native rig v1 cannot yet combine bone animation with embedded billboard/particle runtime; use a separate static export');
+  rig=require('./Metin2Rig').makeRig(obj.metin2RigSource,selected,t);metadata={...metadata,rig:rig.report};
+ }
  const originalMaterials=(materials||[]).slice();
  let particles=[];
  const nativeFx=!!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim();
@@ -262,7 +268,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
   let gr2Result=null;
   if(writeNativeGr2){
    if(config.modelsExportTextures && !materials?.length)throw new Error('No exported material textures available for GR2; disable textures only for geometry tests');
-   gr2Result=await writeGr2(path.join(temporary,stem+'.obj'),path.join(temporary,stem+'.gr2'),path.join(temporary,stem+'.gr2.json'),nativeTextures.materials,temporary,config,cancel,particles,obj.meshes.map(m=>m.matName));
+   gr2Result=await writeGr2(path.join(temporary,stem+'.obj'),path.join(temporary,stem+'.gr2'),path.join(temporary,stem+'.gr2.json'),nativeTextures.materials,temporary,config,cancel,particles,obj.meshes.map(m=>m.matName),rig);
    const triangleCount=selected.length/3;
    if(gr2Result.outputTriangles!==triangleCount)throw new Error('GR2 triangle count does not match rendered source');
   }
@@ -272,7 +278,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    sourceMeasurement,renderBoundsCm:t.boundsCm,renderDimensionsCm:targetDimensionsCm,renderHeightCm:targetDimensionsCm[2],collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
    amphycolWritten:useGenerator,validation,geometryBudgetCm:useGenerator?0.01:null,
    groups:parts.map(({vertices,indices,...rest})=>({...rest,selectedTriangles:indices.length/3})),
-   warnings:['Static render geometry; optional embedded material, billboard and plane-particle runtime. No skeletal animation export.',
+   warnings:[rig?'Native skeletal animation; collision is static rest pose and must not be used as moving collision.':'Static render geometry; optional embedded material, billboard and plane-particle runtime. No skeletal animation export.',
     'Original selected triangles, not proof of WoW/Metin2 movement equivalence.',
     'AMPHYCOL CLI currently assigns combined Ground/Blocker roles; source face semantics are not equivalent.',
     'Generator height and false-walkable/blocked fields may be unmeasured. Use the export report for coverage.',

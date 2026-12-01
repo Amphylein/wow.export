@@ -593,3 +593,16 @@ separate even when their pixels match, so editing one source does not modify
 another. If local and mirrored copies differ for the same source, export stops
 without overwriting; use a fresh export folder or reconcile the copies first.
 Existing hash-named DDS and old GR2 references are never renamed or deleted.
+
+## Native rig export v1 (experimental)
+
+Standalone M2 export can opt into native Granny bone/vertex-weight and clip
+export. Uses the exact compacted OBJ vertex order and source parent hierarchy,
+with an identity root and stable bone names. Inline linear translation, rotation
+and scale tracks are converted to profile coordinates; constant tracks also
+supported. Animated global loops, step/spline tracks, external SKEL, alias clips
+and skinned billboard hierarchies are explicitly rejected or listed as skipped.
+Do not enable billboard/particle export together with rig v1. WMO remains static.
+Collision remains the original static rest-pose collision; do not use it as
+moving collision. Native rig playback in world instances requires follow-up
+integration. The temporary rig interchange is not a game dependency.
