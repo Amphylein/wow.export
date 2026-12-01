@@ -16,7 +16,7 @@ test('optional real raw GR2 writer and geometry readback',{skip:!process.env.M2_
   await fs.writeFile(materials,JSON.stringify([{name:'stone',gr2Texture:'d:/ymir work/assets/stone.dds',textureSize:[4,4]}]));
   await exec(process.env.M2_PYTHON||(process.platform==='win32'?'python.exe':'python3'),[path.join(__dirname,'../tools/obj-to-gr2.py'),'--writer-root',process.env.M2_GR2_WRITER_ROOT,'--input',input,'--output',output,'--materials',materials,'--report',report],{timeout:120000});
   const result=JSON.parse(await fs.readFile(report,'utf8'));
-  assert.equal(result.roundtripGeometry,'pass');assert.equal(result.sourceTriangles,1);assert.equal(result.outputTriangles,1);
+  assert.equal(result.roundtripGeometry,'pass');assert.equal(result.staticStructure,'pass');assert.equal(result.modelCount,1);assert.equal(result.skeletonCount,1);assert.equal(result.materialCount,1);assert.equal(result.textureCount,1);assert.equal(result.sourceTriangles,1);assert.equal(result.outputTriangles,1);
   assert.ok((await fs.stat(output)).size>128);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });

@@ -415,3 +415,16 @@ Argumentarray ohne Shell; der --nodedir-Pfad bleibt ein einziges Argument.
 Der Fix ist im Quellcode geprüft, der vollständige Windows-Build noch offen.
 Falls weitere Upstream-Tools Pfadprobleme zeigen, vorläufig einen Arbeitsordner
 ohne Leerzeichen verwenden und den konkreten Fehler dokumentieren.
+
+## GR2 structural crash fix (experimental)
+
+Static OBJ conversion now binds every vertex to a single identity root bone,
+so the pinned external writer emits full root model/material/texture/vertex/
+topology arrays rather than the incomplete all-rigid branch. The adapter also
+writes vertex component string pointers according to the declared inline layout.
+An independent raw 32LE structure gate validates CRC, sections, pointer fixups,
+model/skeleton bindings, material/texture links and rigid vertex weights before
+geometry readback. A passing report now includes `staticStructure: pass`.
+This remains raw version 7 / type tag 0x80000037, NOT a legacy version 6 writer.
+Native Granny/Ducky/Metin2 compatibility is still unverified. Re-export into a
+new directory; existing Metin2 outputs are deliberately not overwritten.
