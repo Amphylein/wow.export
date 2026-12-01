@@ -52,7 +52,8 @@ function parseTextures(bytes,big){
 
 function makeGrid(all){
  if(!all.length)throw Error("no ADT data");
- const step=100/3,maxX=Math.max(...all.map(c=>c.x)),maxY=Math.max(...all.map(c=>c.y)),grid=new Map();
+ const step=100/3,grid=new Map();
+ let maxX=-Infinity,maxY=-Infinity;for(const c of all){maxX=Math.max(maxX,c.x);maxY=Math.max(maxY,c.y);}
  let nx=0,ny=0,minH=Infinity,maxH=-Infinity,holes=0;
  for(const c of all){
  const fx=(maxX-c.x)/step,fy=(maxY-c.y)/step,x=Math.round(fx),y=Math.round(fy);
@@ -127,7 +128,7 @@ function selftest(){
  const packed=new Uint8Array(2048).fill(0xf1),alpha=readAlpha(packed,0,packed.length,false,false);
  if(alpha[0]!==17||alpha[1]!==255)throw Error("4-bit alpha");
  const rle=[];for(let i=0;i<32;i++)rle.push(255,123);rle.push(160,123);const dec=readAlpha(Uint8Array.from(rle),0,rle.length,true,true);if(dec[4095]!==123)throw Error("RLE alpha");
- // synthetic MVER + one MCNK with direct MCVT, parser must reject incomplete tile.
+ // Missing chunk must fail, rather than silently fabricate terrain.
  let rejected=false;try{makeGrid(all.slice(1));}catch(e){rejected=true;}if(!rejected)throw Error("missing chunk accepted");
  return "PASS: dimensions, shared border, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
 }
@@ -136,24 +137,29 @@ const fs=require("node:fs"),path=require("node:path");
 function main(){
  const args=process.argv.slice(2);
  if(args[0]==="--self-test"){console.log(selftest());return;}
+ const inspect=args[0]==="--inspect";if(inspect)args.shift();
  const options={};
  for(let i=0;i<args.length;i+=2){if(!["--input","--template","--out","--textures","--wdt"].includes(args[i])||!args[i+1])throw Error("usage: node tools/metin2-map-convert.cjs --input RAW_DIR --template EMPTY_MAP --out NEW_MAP [--textures mapping.json --wdt map.wdt]");options[args[i]]=args[i+1];}
  const input=options["--input"],template=options["--template"],out=options["--out"];
- if(!input||!template||!out)throw Error("input, template, out required");
- const output=path.resolve(out),source=path.resolve(template);
- if(output===source||output.startsWith(source+path.sep)||source.startsWith(output+path.sep)||fs.existsSync(output))throw Error("output must be a new directory outside template");
+ if(!input||(!inspect&&(!template||!out)))throw Error("input required; conversion also requires template and out");
  const files=fs.readdirSync(input).filter(n=>/_\d+_\d+\.adt$/i.test(n)).sort();
  if(!files.length)throw Error("no exported root ADTs found");
  const maps=new Set(files.map(n=>n.replace(/_\d+_\d+\.adt$/i,"").toLowerCase()));
  if(maps.size!==1)throw Error("input must contain a single WoW map");
  const mapping=options["--textures"]?JSON.parse(fs.readFileSync(options["--textures"],"utf8")):null;
  let big=false;
- if(mapping){if(!options["--wdt"])throw Error("texture mapping requires WDT for alpha format");const bytes=fs.readFileSync(options["--wdt"]),c=chunks(bytes).find(c=>c.tag==="MPHD");if(!c||c.size<4)throw Error("missing WDT MPHD");big=!!(bytes.readUInt32LE(c.start)&0x84);}
+ const readTextures=!!mapping||(inspect&&!!options["--wdt"]);
+ if(readTextures){if(!options["--wdt"])throw Error("texture mapping requires WDT for alpha format");const bytes=fs.readFileSync(options["--wdt"]),c=chunks(bytes).find(c=>c.tag==="MPHD");if(!c||c.size<4)throw Error("missing WDT MPHD");big=!!(bytes.readUInt32LE(c.start)&0x84);}
  const all=[];
  for(const name of files){const root=parseRoot(fs.readFileSync(path.join(input,name)));
- if(mapping){const tex=parseTextures(fs.readFileSync(path.join(input,name.replace(/\.adt$/i,"_tex0.adt"))),big);for(const c of root)c.layers=tex[c.sourceIndex];}
- all.push(...root);}
+ if(readTextures){const tex=parseTextures(fs.readFileSync(path.join(input,name.replace(/\.adt$/i,"_tex0.adt"))),big);for(const c of root)c.layers=tex[c.sourceIndex];}
+ for(const c of root)all.push(c);}
  const g=makeGrid(all);
+ if(inspect){
+ const ids=readTextures?[...new Set(all.flatMap(c=>c.layers.map(l=>l.id)))].sort((a,b)=>a-b):[];
+ console.log(JSON.stringify({source:files,mapSize:[g.countX,g.countY],sourceMinHeight:g.minH,sourceMaxHeight:g.maxH,holesFilled:g.holes,textureFileDataIDs:ids},null,2));return;}
+ const output=path.resolve(out),source=path.resolve(template);
+ if(output===source||output.startsWith(source+path.sep)||source.startsWith(output+path.sep)||fs.existsSync(output))throw Error("output must be a new directory outside template");
  const settings=fs.readFileSync(path.join(source,"Setting.txt"),"utf8"),size=settings.match(/^\s*MapSize\s+(\d+)\s+(\d+)/mi);
  if(!size||+size[1]!==g.countX||+size[2]!==g.countY)throw Error("create EMPTY legacy template MapSize "+g.countX+" "+g.countY+" first");
  if(!/^\s*HeightScale\s+[\d.eE+-]+/mi.test(settings))throw Error("template lacks HeightScale");
