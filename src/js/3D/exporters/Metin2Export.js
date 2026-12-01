@@ -170,10 +170,19 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  const selected = renderIndices(obj);
  const sourceMeasurement = measureVertices(obj.verts, selected, 'Y');
  const t = profileTransform(config, obj.verts, selected);
+ const originalMaterials=(materials||[]).slice();
+ let particles=[];
  const nativeFx=!!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim();
  if(config.metin2WriteGr2===true&&nativeFx&&config.metin2PreserveFx!==false){
   if(config.metin2Billboards===true)obj=require('./Metin2FxBillboard').expandBillboards(obj,t).obj;
   const fx=bindMaterials(obj,materials,{animateUV:config.metin2AnimateUV===true,animateColor:config.metin2AnimateColor===true});obj=fx.obj;materials=fx.materials;metadata={...metadata,fxMaterials:fx.report};
+  if(config.metin2Particles===true){
+   if(!config.metin2WriteDDS)throw Error('Embedded particles require DDS conversion');
+   const collected=require('./Metin2FxParticles').collectParticles(metadata,originalMaterials,t);
+   particles=collected.records;metadata={...metadata,fxParticles:collected.report};
+   const used=new Set(materials.map(m=>m.name));
+   for(const material of collected.extra)if(!used.has(material.name)){materials.push(material);used.add(material.name);}
+  }
  }
  const targetDimensionsCm = t.boundsCm.max.map((v,k)=>v-t.boundsCm.min[k]);
  const stemName=path.basename(out,path.extname(out))+'.metin2';
@@ -249,7 +258,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
   let gr2Result=null;
   if(writeNativeGr2){
    if(config.modelsExportTextures && !materials?.length)throw new Error('No exported material textures available for GR2; disable textures only for geometry tests');
-   gr2Result=await writeGr2(path.join(temporary,stem+'.obj'),path.join(temporary,stem+'.gr2'),path.join(temporary,stem+'.gr2.json'),nativeTextures.materials,temporary,config,cancel);
+   gr2Result=await writeGr2(path.join(temporary,stem+'.obj'),path.join(temporary,stem+'.gr2'),path.join(temporary,stem+'.gr2.json'),nativeTextures.materials,temporary,config,cancel,particles,obj.meshes.map(m=>m.matName));
    const triangleCount=selected.length/3;
    if(gr2Result.outputTriangles!==triangleCount)throw new Error('GR2 triangle count does not match rendered source');
   }

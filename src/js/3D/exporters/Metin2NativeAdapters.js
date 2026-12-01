@@ -77,14 +77,20 @@ async function prepareTextures(materials,directory,stem,temporary,config,cancel)
  }
  return {materials:out,files,details};
 }
-async function writeGr2(input,output,report,materials,temporary,config,cancel){
+async function writeGr2(input,output,report,materials,temporary,config,cancel,particles=[],meshMaterials=[]){
  const native=String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim();
  if(native){
   if(materials.some(m=>!m.gr2Texture?.toLowerCase().endsWith('.dds'))&&!config.metin2AllowNonDDS)
    throw new Error('GR2 material textures must be DDS; enable DDS conversion (or explicitly allow other texture types)');
   const table=path.join(temporary,'gr2-materials.tsv');
   const field=value=>{const s=String(value??'');if(/[\t\r\n\0]/.test(s))throw new Error('Invalid material table field');return s;};
-  await fsp.writeFile(table,materials.map(m=>[m.name,m.gr2Texture,m.textureSize?.[0]||0,m.textureSize?.[1]||0,m.fxMode??-1,m.fxFlags??0,m.fxUV??'',...(m.fxBillboard?[m.fxColor??'',m.fxBillboard]:m.fxColor?[m.fxColor]:[])].map(field).join('\t')).join('\n'),'utf8');
+  let particleCarrier=null,payload='';
+  if(particles.length){
+   const used=new Set(meshMaterials);particleCarrier=materials.find(m=>used.has(m.name))?.name;
+   if(!particleCarrier)throw Error('No bound GR2 material for particle metadata');
+   payload=require('./Metin2FxParticles').encodeParticles(particles,materials);
+  }
+  await fsp.writeFile(table,materials.map(m=>[m.name,m.gr2Texture,m.textureSize?.[0]||0,m.textureSize?.[1]||0,m.fxMode??-1,m.fxFlags??0,m.fxUV??'',...(m.name===particleCarrier?[m.fxColor??'',m.fxBillboard??'',payload]:m.fxBillboard?[m.fxColor??'',m.fxBillboard]:m.fxColor?[m.fxColor]:[])].map(field).join('\t')).join('\n'),'utf8');
   cancel();
   await runTool(native,[input,table,output,report],600000);
   const result=JSON.parse(await fsp.readFile(report,'utf8'));
@@ -92,6 +98,7 @@ async function writeGr2(input,output,report,materials,temporary,config,cancel){
    throw new Error('Native Granny SDK readback failed');
   if(materials.some(m=>m.fxColor)&&!(result.animatedColorMeshCount>0))throw new Error('Native converter did not preserve animated color; rebuild it');
   if(materials.some(m=>m.fxBillboard)&&!(result.billboardMeshCount>0))throw new Error('Native converter did not preserve billboards; rebuild it');
+  if(particles.length&&result.particlePayloadCount!==1)throw Error('Native converter did not preserve particle payload; rebuild it');
   if(!(await fsp.stat(output)).size)throw new Error('Native converter produced no GR2');
   cancel();return result;
  }

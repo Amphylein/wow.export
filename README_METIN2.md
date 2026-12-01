@@ -549,3 +549,16 @@ render/collision geometry. External animation slots are explicitly marked;
 raw packed values and source coordinates are retained. This is diagnostic/source
 data only: no particle texture dependency publication, GR2 embedding or runtime
 simulation yet. Unknown versions or malformed records never block static export.
+
+## Experimental plane particle runtime
+
+Enable Preserve WoW material FX, DDS conversion and Experimental: embedded WoW
+plane particles. Supported source emitters are serialized in M2FXParticles
+ExtendedData on one bound material. Original texture-only dependencies are included
+in DDS conversion and mirroring; no collision or render triangles are added.
+The report source.fxParticles lists accepted and individually rejected emitters.
+This initial subset uses constant rate and rest-pose planar head particles,
+with source lifetime curves and atlas cells; complex flags, animated emission,
+external tracks, tails, ribbons, model particles and moving bones are not supported.
+Rebuild the native converter and EterGrnLib together. The GR2 report verifies the
+particle payload survived SDK readback, not visual parity.

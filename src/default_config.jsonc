@@ -79,6 +79,7 @@
 	"metin2AnimateUV": false,
 	"metin2AnimateColor": false,
 	"metin2Billboards": false,
+	"metin2Particles": false,
 	"metin2WriteDDS": false,
 	"metin2DDSFormat": "BC3_UNORM",
 	"metin2TexconvPath": "",
