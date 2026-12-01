@@ -157,7 +157,7 @@ function nativeWater(g,sx,sy,scale){
  for(const layer of c.water||[])if(layer.mask[bit])height=Math.max(height,layer.height);
  if(!Number.isFinite(height))continue;
  const raw=Math.round(((height-g.minH)*96+1000)/scale);
- if(raw<0||raw>65535)continue; // native editor uses WORD heights
+ if(raw<0||raw>65535)throw Error("water height outside native WORD range");
  if(!index.has(raw)){if(levels.length>=255)throw Error("too many native water levels");index.set(raw,levels.length);levels.push(raw);}
  cells[y*128+x]=index.get(raw);
  }
@@ -189,6 +189,37 @@ function blankSector(name){
  const water=new Uint8Array(7+128*128).fill(255),wv=new DataView(water.buffer);
  wv.setUint16(0,5426,true);wv.setUint16(2,128,true);wv.setUint16(4,128,true);water[6]=0;
  return {"AreaProperty.txt":'ScriptType AreaProperty\r\n\r\nAreaName "'+name+'"\r\n\r\nNumWater 0\r\n',"AreaData.txt":"AreaDataFile\r\n\r\nObjectCount 0\r\n","AreaAmbienceData.txt":"AreaAmbienceDataFile\r\n\r\nObjectCount 0\r\n","attr.atr":attr,"water.wtr":water};
+}
+function validateBundleTextureSet(text,entries,mapping,prefix){
+ if(!Array.isArray(entries)||!entries.length||entries.length>255||!mapping||typeof mapping!=="object"||Array.isArray(mapping))throw Error("invalid bundle texture inventory");
+ if(!/^d:\/ymir work\/[a-z0-9_ /-]+$/i.test(prefix)||prefix.split("/").some(part=>part==="."||part==="..")||prefix.endsWith("/"))throw Error("invalid bundle game texture prefix");
+ const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+ if(lines.shift()!=="TextureSet"||lines.shift()!=="TextureCount "+entries.length)throw Error("TextureSet count mismatch");
+ const paths=new Map();
+ for(let i=1;i<=entries.length;i++){
+  const tag="Texture"+String(i).padStart(3,"0");
+  if(lines.shift()!=="Start "+tag)throw Error("missing "+tag);
+  const match=/^"([^"\r\n]+)"$/.exec(lines.shift()||"");if(!match)throw Error("invalid path in "+tag);
+  const values=lines.splice(0,7);if(values.length!==7||values.some(v=>!v||!Number.isFinite(Number(v)))||lines.shift()!=="End "+tag)throw Error("invalid fields in "+tag);
+  paths.set(i,match[1]);
+ }
+ if(lines.length)throw Error("unexpected TextureSet entries");
+ const ids=new Set(),names=new Set(),indices=new Set();
+ for(const entry of entries){
+  if(!Number.isSafeInteger(entry.sourceFileDataID)||entry.sourceFileDataID<=0||ids.has(entry.sourceFileDataID)||typeof entry.file!=="string"||!(/^[a-z0-9_-]+\.dds$/i.test(entry.file))||names.has(entry.file.toLowerCase()))throw Error("duplicate or invalid bundle DDS identity");
+  const idx=mapping[entry.sourceFileDataID];
+  if(!Number.isInteger(idx)||indices.has(idx)||paths.get(idx)!==prefix+"/"+entry.file)throw Error("TextureSet path/index does not match FileDataID "+entry.sourceFileDataID);
+  ids.add(entry.sourceFileDataID);names.add(entry.file.toLowerCase());indices.add(idx);
+ }
+ if(Object.keys(mapping).length!==entries.length)throw Error("unexpected bundle texture mapping");
+}
+
+function waterRange(g,all){
+ let lo=g.minH,hi=g.maxH;
+ for(const c of all)for(const layer of c.water||[]){
+ if(layer.mask.some(Boolean)){lo=Math.min(lo,layer.height);hi=Math.max(hi,layer.height);}
+ }
+ return {lo,hi};
 }
 function selftest(){
  const all=[];
@@ -244,7 +275,13 @@ function selftest(){
  if(!bs.includes("MapSize\t8\t8")||!bs.includes("TextureSet\ttextureset\\wow_test.txt"))throw Error("native map settings fixture");
  const blank=blankSector("001002");
  if(blank["attr.atr"].length!==65542||blank["water.wtr"].length!==16391||blank["water.wtr"][6]!==0||blank["water.wtr"][7]!==255||!blank["AreaProperty.txt"].includes('"001002"'))throw Error("native sector fixture");
- return "PASS: native map skeleton, flat water and attr codec, binary ADT/tex0 parsing, map dimensions, horizontal/vertical/ADT seams, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
+ const prefix="d:/ymir work/terrain/wow";
+ const sampleSet=["TextureSet","TextureCount 1","Start Texture001",'"'+prefix+'/grass_7.dds"',"1","1","0","0","1","0","0","End Texture001"].join("\n");
+ validateBundleTextureSet(sampleSet,[{sourceFileDataID:7,file:"grass_7.dds"}],{7:1},prefix);
+ let failed=false;try{validateBundleTextureSet(sampleSet,[{sourceFileDataID:7,file:"other_7.dds"}],{7:1},prefix);}catch{failed=true;}if(!failed)throw Error("TextureSet mismatch accepted");
+ const limits=waterRange({minH:10,maxH:20},[{water:[{height:-20,mask:new Uint8Array([1])},{height:200,mask:new Uint8Array([1])}]}]);
+ if(limits.lo!==-20||limits.hi!==200)throw Error("water global height range");
+ return "PASS: bundle TextureSet integrity, native map skeleton, flat water and attr codec, binary ADT/tex0 parsing, map dimensions, horizontal/vertical/ADT seams, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
 }
 
 const fs=require("node:fs"),path=require("node:path");
@@ -255,7 +292,7 @@ function readBundle(root){
  if(!/^d:\/ymir work\/[a-z0-9_ /-]+$/i.test(manifest.texturePrefix))throw Error("invalid bundle game texture prefix");
  const setName=manifest.textureSet.split("\\")[1],setFile=path.join(root,"textureset",setName),setText=fs.readFileSync(setFile,"utf8");
  const mapping=JSON.parse(fs.readFileSync(path.join(root,"texture-map.json"),"utf8"));
- if(!Array.isArray(manifest.dds)||!manifest.dds.length||manifest.dds.length>255)throw Error("invalid bundle DDS inventory");
+ validateBundleTextureSet(setText,manifest.dds,mapping,manifest.texturePrefix);
  const files=manifest.dds.map(e=>{
  if(!/^[a-z0-9_-]+\.dds$/i.test(e.file)||!Number.isInteger(e.sourceFileDataID)||!Number.isInteger(mapping[e.sourceFileDataID]))throw Error("invalid bundle DDS entry");
  const source=path.join(root,"dds",e.file),data=fs.readFileSync(source);
@@ -334,7 +371,10 @@ function main(){
  const environment=options["--environment"];
  if(!/^[a-z0-9_.-]+\.msenv$/i.test(environment)||!fs.statSync(path.join(options["--environment-dir"],environment)).isFile())throw Error("select an existing .msenv file in the actual environment directory");
  }
+ const originalMinH=g.minH,originalMaxH=g.maxH,range=waterRange(g,all);
+ g.minH=range.lo;g.maxH=range.hi;
  const scale=Math.max(.5,Math.ceil(((g.maxH-g.minH)*96+1000)/65534*1000000)/1000000);
+ if(options["--base-position"]&&!/^\d+,\d+$/.test(options["--base-position"]))throw Error("base position must be X,Y");
  const sector=(x,y)=>String(x*1000+y).padStart(6,"0");
  const ids=mapping?[...new Set(all.flatMap(c=>c.layers.map(l=>l.id)))].sort((a,b)=>a-b):[];
  for(const id of ids)if(!Number.isInteger(mapping[id])||mapping[id]<1||mapping[id]>255)throw Error("missing native index: "+id);
@@ -363,7 +403,7 @@ function main(){
  if(water){fs.writeFileSync(path.join(dir,"water.wtr"),water.data);fs.writeFileSync(path.join(dir,"attr.atr"),waterAttributes(fs.readFileSync(path.join(dir,"attr.atr")),water.cells));}
  const area=path.join(dir,"AreaProperty.txt");if(fs.existsSync(area)){const s=fs.readFileSync(area,"utf8");fs.writeFileSync(area,s.replace(/^(\s*AreaName\s+).*$/mi,(_,prefix)=>prefix+JSON.stringify(sector(x,y))).replace(/^(\s*NumWater\s+)\d+/mi,(m,prefix)=>water?prefix+water.count:m));}
  }
- fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:g.minH,cmPerWowUnit:96,zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,liquidSummary,waterTypes,templateFree:!source,limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
+ fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:originalMinH,sourceMaxHeight:originalMaxH,verticalOrigin:g.minH,cmPerWowUnit:96,zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,liquidSummary,waterTypes,templateFree:!source,limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
  if(bundle){
  const ddsDir=path.resolve(options["--dds-dir"]||bundle.manifest.texturePrefix),setsDir=path.resolve(options["--textureset-dir"]);
  for(const dir of [ddsDir,setsDir])if(dir===output||dir.startsWith(output+path.sep)||(source&&(dir===source||dir.startsWith(source+path.sep))))throw Error("asset directories must be outside template/output map");
