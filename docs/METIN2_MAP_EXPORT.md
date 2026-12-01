@@ -149,3 +149,80 @@ This is a provisional material tiling scale, not a reconstruction of WoW's
 per-layer UVs; tune it visually. Native editor load and real DDS acceptance
 are still pending. BLP extraction/DDS conversion and the final installation
 of the bundle are still manual. No client rebuild is required.
+
+
+## M2b — one-click terrain DDS + TextureSet export (current)
+
+This supersedes the manual texture extraction in M2a for modern CASC clients.
+Update this branch, build the GUI fork and run the new map export action.
+
+~~~powershell
+git pull --ff-only origin feature/metin2-map-export
+node .\tools\metin2-map-convert.cjs --self-test
+node --test .\tests\metin2-map-export.test.js
+bun install
+bun build.js win-x64
+Start-Process ".\bin\win-x64\wow.export.exe"
+~~~
+
+In the existing Metin2 settings configure the absolute texconv.exe path
+(or M2_TEXCONV). The new action always produces legacy BC3/DXT5 DDS with
+a full mip chain and alpha, independently of model-export DDS/alpha toggles.
+The existing Game texture prefix is used; if blank, it defaults to
+d:/ymir work/terrain/wow. For shared client assets, enable the existing
+DDS mirror and set its actual local destination to the corresponding
+game directory. Original source identities and existing texture provenance
+rules are reused. Existing edited DDS with valid matching provenance can be
+reused; conflicts never silently overwrite an asset.
+
+Select a rectangular group of tiles in the modern Maps tab (e.g. 4x4 around
+Teldrassil), choose **Export Metin2 Terrain + DDS** from the export dropdown,
+then click the export button. This mode does not export object ADTs or require
+the regular object/texture/heightmap checkboxes. It extracts the root and
+texture ADTs, WDT, and every referenced diffuse BLP once per selection.
+The generated bundle is a new uniquely named directory under
+<Export Directory>/maps/<map>/metin2/:
+
+- raw/ — WDT and selected root and tex0 ADTs (including MH2O if present)
+- dds/ — converted DDS and provenance index
+- textureset/wow_<map>_<selection>_<run>.txt
+- texture-map.json — exact FileDataID -> native texture index mapping
+- terrain-bundle.json — inventory, game paths, texture identities, SHA256
+
+The converter now imports the whole bundle directly. Set $Bundle to the
+actual generated folder:
+
+~~~powershell
+$Bundle = Read-Host "Pfad zum exportierten Metin2-Bundle"
+node .\tools\metin2-map-convert.cjs --inspect --bundle "$Bundle"
+~~~
+
+Create a disposable empty legacy map template of the printed MapSize, close
+it in WorldEditor, then use a new output directory. Set $TextureSets to the
+actual directory that contains the editor's existing TextureSet .txt files
+(not necessarily D:\ymir work\textureset). Set $DDS to the actual local
+directory corresponding to the bundle's game texture prefix. Example only:
+
+~~~powershell
+$Template = "D:\ymir work\metin2_map_teldrassil_template"
+$Out = "D:\ymir work\metin2_map_teldrassil"
+$TextureSets = Read-Host "Tatsaechlicher WorldEditor textureset-Ordner"
+$DDS = "D:\ymir work\terrain\wow"
+node .\tools\metin2-map-convert.cjs --bundle "$Bundle" --template "$Template" --out "$Out" --textureset-dir "$TextureSets" --dds-dir "$DDS"
+~~~
+
+If your prefix differs, change $DDS accordingly. The converter installs the
+DDS and TextureSet with exclusive publication, refuses differing existing
+assets, sets the generated TextureSet reference in Setting.txt, and writes
+the native tile.raw directly. The original template stays unchanged.
+For the opt-in flat MH2O water import append --water-types followed by the
+verified water-type IDs from inspection (comma separated); never assume
+every liquid type is water. Non-flat or unsupported liquid layers are
+reported/skipped. Source water shaders, vertex shading, exact WoW UVs and
+alpha blending are not yet reconstructed.
+
+Validation: syntax checks and pure function smoke checks executed in the
+development environment; full mocked Node tests are supplied and should be
+run on the local Windows checkout. Native CASC/BLP/Texconv GUI export and
+WorldEditor acceptance remain pending. A real Windows run is required
+before claiming an end-to-end textured map.
