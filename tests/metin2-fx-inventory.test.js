@@ -20,3 +20,9 @@ test('only original billboard flags are reported',()=>{
  assert.deepEqual(s.billboardBones,[{boneIndex:1,flags:8,parentBone:0},{boneIndex:2,flags:32,parentBone:1}]);
  assert.equal(s.runtimeSupport,'material-only');
 });
+
+test('truncated reader is non-fatal and cursor is restored',()=>{
+ const data=mock([2]);
+ assert.deepEqual(readEmitterHeaders(data,0,500),{status:'unavailable',ribbons:null,particles:null});
+ assert.equal(data.offset,100);
+});

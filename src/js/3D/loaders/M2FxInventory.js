@@ -15,6 +15,9 @@ function readEmitterHeaders(data,base,chunkSize){
   };
   const ribbons=read(),particles=read();
   return {status:ribbons===null||particles===null?'invalid-reference':'header-only',ribbons,particles};
+ }catch{
+  // Inventory is optional. A truncated read must never break the static importer.
+  return {status:'unavailable',ribbons:null,particles:null};
  }finally{data.seek(offset);}
 }
 function summarizeM2Fx(m2){

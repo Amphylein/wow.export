@@ -49,5 +49,11 @@ test('optional native Granny SDK backend: real model and texture readback',{skip
   const result=await require('../src/js/3D/exporters/Metin2NativeAdapters').writeGr2(input,output,report,[{name:'stone',gr2Texture:'d:/ymir work/assets/stone.dds',textureSize:[4,4],fxMode:10,fxFlags:11,fxUV:'1 1000 1 2 0 0 0 0 0 1000 1 0 0 0 0 0 0 0 0 0',fxColor:'1 0 0 1 0 1 0.5 0 1 1000 1 2 0 0.5 1 1 1 1000 1 1 1 1 0 0 0'}],dir,{metin2Gr2ConverterPath:process.env.M2_GR2_CONVERTER},()=>{});
   assert.equal(result.backend,'granny-sdk');assert.equal(result.nativeDecoder,'native-read-pass');assert.equal(result.nativeModel,'pass');assert.equal(result.materialCount,2);assert.equal(result.textureCount,1);assert.equal(result.fxMeshCount,1);assert.equal(result.animatedUvMeshCount,1);assert.equal(result.animatedColorMeshCount,1);assert.equal(result.sourceTriangles,1);assert.equal(result.outputTriangles,1);
   assert.ok((await fs.stat(output)).size>128);
+  // Static and older UV-only table formats remain accepted by the new writer.
+  const adapter=require('../src/js/3D/exporters/Metin2NativeAdapters');
+  for(const [name,extra] of [['legacy',{}],['uv-only',{fxMode:10,fxFlags:11,fxUV:'1 1000 1 2 0 0 0 0 0 1000 1 0 0 0 0 0 0 0 0 0'}]]){
+   const check=await adapter.writeGr2(input,path.join(dir,name+'.gr2'),path.join(dir,name+'.json'),[{name:'stone',gr2Texture:'d:/ymir work/assets/stone.dds',textureSize:[4,4],...extra}],dir,{metin2Gr2ConverterPath:process.env.M2_GR2_CONVERTER},()=>{});
+   assert.equal(check.nativeDecoder,'native-read-pass');assert.equal(check.animatedColorMeshCount,0);assert.equal(check.animatedUvMeshCount,name==='uv-only'?1:0);
+  }
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
