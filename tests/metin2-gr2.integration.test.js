@@ -57,3 +57,15 @@ test('optional native Granny SDK backend: real model and texture readback',{skip
   }
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('native SDK preserves particle payload with unbound DDS dependency and unchanged triangle count',{skip:!process.env.M2_GR2_CONVERTER},async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'wow-metin2-particles-'));
+ try{
+  const input=path.join(dir,'fixture.obj'),output=path.join(dir,'fixture.gr2'),report=path.join(dir,'report.json');
+  await fs.writeFile(input,'v 0 0 0\nv 1 0 0\nv 0 0 1\nvn 0 -1 0\nvt 0 0\nvt 1 0\nvt 0 1\ng fixture\nusemtl stone\nf 1/1/1 2/2/1 3/3/1\n');
+  const records=[{name:'particle',params:[0,0,0,1,0,0,0,1,0,0,0,1,10,1,0,0,5,0,0,0,0,0,2,0,0,0,0,0,0,0,1,1,2,0],curves:[2,0,1,1,0,65535,1,0,0,2,0,1,65535,0,1,0,2,2,1,0,0]}];
+  const materials=[{name:'stone',gr2Texture:'d:/ymir work/assets/stone.dds',textureSize:[4,4]},{name:'particle',gr2Texture:'d:/ymir work/assets/fire.dds',textureSize:[4,4]}];
+  const result=await require('../src/js/3D/exporters/Metin2NativeAdapters').writeGr2(input,output,report,materials,dir,{metin2Gr2ConverterPath:process.env.M2_GR2_CONVERTER},()=>{},records,['stone']);
+  assert.equal(result.particlePayloadCount,1);assert.equal(result.sourceTriangles,1);assert.equal(result.outputTriangles,1);assert.equal(result.textureCount,2);assert.equal(result.fxMeshCount,0);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});

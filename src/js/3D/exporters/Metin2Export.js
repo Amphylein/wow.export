@@ -268,7 +268,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    sourceMeasurement,renderBoundsCm:t.boundsCm,renderDimensionsCm:targetDimensionsCm,renderHeightCm:targetDimensionsCm[2],collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
    amphycolWritten:useGenerator,validation,geometryBudgetCm:useGenerator?0.01:null,
    groups:parts.map(({vertices,indices,...rest})=>({...rest,selectedTriangles:indices.length/3})),
-   warnings:['Static geometry only; no skinning or animation export in this profile.',
+   warnings:['Static render geometry; optional embedded material, billboard and plane-particle runtime. No skeletal animation export.',
     'Original selected triangles, not proof of WoW/Metin2 movement equivalence.',
     'AMPHYCOL CLI currently assigns combined Ground/Blocker roles; source face semantics are not equivalent.',
     'Generator height and false-walkable/blocked fields may be unmeasured. Use the export report for coverage.',

@@ -41,7 +41,7 @@ function collectParticles(metadata,originalMaterials,t){
     // Keep ordinary static placement/follow flags; reject modes that require
     // different geometry, compressed vectors, burst or multi-texture logic.
     if(r.flags&(0x4|0x80|0x400|0x1000|0x2000|0x8000|0x40000|0x800000|0x10000000|0x80000000))throw Error('Unsupported particle flags 0x'+(r.flags>>>0).toString(16));
-    if(r.tailLength!==0||r.twinkleSpeed!==0||r.wind?.some(x=>x!==0)||r.inheritVelocityScale!==0)throw Error('Tail, twinkle, wind or inherited velocity');
+    if(r.twinkleSpeed!==0||r.wind?.some(x=>x!==0)||((r.flags&0x40)&&r.inheritVelocityScale!==0))throw Error('Twinkle, wind or inherited velocity');
     if(![1,2,3,4].includes(r.blend))throw Error('Unsupported particle blend '+r.blend);
     if(!Number.isInteger(r.rows)||!Number.isInteger(r.columns)||r.rows<1||r.columns<1||r.rows*r.columns>1024)throw Error('Invalid atlas');
     const texID=d.source.textureFileDataIDs?.[r.texturePacked],name=(metadata.type==='WMO'?'doodad_'+d.id+'_':'')+'mat_'+texID;
@@ -51,10 +51,12 @@ function collectParticles(metadata,originalMaterials,t){
     const rate=get('rate'),life=get('lifespan'),speed=get('speed',0),variation=get('speedVariation',0),
       width=get('areaWidth',0),length=get('areaLength',0),vertical=get('verticalRange',0),horizontal=get('horizontalRange',0),gravity=get('gravity',0);
     if(get('enabled',1)===0)throw Error('Disabled emitter');
+    if(!Array.isArray(r.scaleVariation)||r.scaleVariation.length!==2||!r.scaleVariation.every(x=>finite(x,0,10)))throw Error('Invalid size variation');
     if(get('zSource',0)!==0)throw Error('Nonzero Z source');
     if(!finite(rate,.001,2000)||!finite(life,.005,60)||!finite(speed,0,10000)||!finite(variation,0,1)||!finite(width,0,10000)||!finite(length,0,10000)||!finite(vertical,0,Math.PI+.001)||!finite(horizontal,0,Math.PI*2+.001)||!finite(gravity,-10000,10000))throw Error('Particle parameter out of range');
     if(!finite(r.lifespanVariation,0,life)||!finite(r.rateVariation,0,1)||!finite(r.drag,0,1000))throw Error('Invalid variation or drag');
     const scale=t.scale*(d.placement?.scale??1);
+    if(!finite(scale,.00001,1e6))throw Error('Invalid emitter scale');
     const local=d.placement?doodadTransform(d.placement):{point:(...v)=>v,normal:(...v)=>v};
     // Original raw WoW XYZ -> viewer basis -> doodad -> target profile.
     // The exported static geometry is rest pose; source bone matrices are
@@ -67,7 +69,7 @@ function collectParticles(metadata,originalMaterials,t){
     const size=curve(r,'scale',2,v=>{if(!Array.isArray(v)||v.length!==2||!v.every(x=>finite(x,0,10000)))throw Error('Invalid size');return v.map(x=>x*scale);});
     const cell=curve(r,'headCellRaw',1,v=>{if(!Number.isInteger(v)||v<0||v>=r.rows*r.columns)throw Error('Invalid atlas cell');return [v];},[0]);
     const params=[...pos,...right,...forward,...up,rate,life,r.lifespanVariation,rate*r.rateVariation,speed*scale,variation,width*scale,length*scale,vertical,horizontal,gravity*scale,r.drag,r.baseSpin,r.baseSpinVariation,r.spinSpeed,r.spinSpeedVariation,...r.scaleVariation,r.rows,r.columns,r.blend,r.flags>>>0];
-    if(!params.every(x=>Number.isFinite(x)&&Math.abs(x)<=1e10))throw Error('Nonfinite or excessive transformed emitter');
+    if(!params.every(x=>Number.isFinite(x)&&Math.abs(x)<=1e10)||size.some(k=>k[1]>1e9||k[2]>1e9))throw Error('Nonfinite or excessive transformed emitter');
     const curves=[rgb,alpha,size,cell].flatMap(keys=>[keys.length,...keys.flat()]);
     records.push({name,params,curves,model:d.id,instance:d.index,emitter:r.index});
     extra.set(name,material);
