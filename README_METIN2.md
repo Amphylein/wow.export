@@ -428,3 +428,12 @@ geometry readback. A passing report now includes `staticStructure: pass`.
 This remains raw version 7 / type tag 0x80000037, NOT a legacy version 6 writer.
 Native Granny/Ducky/Metin2 compatibility is still unverified. Re-export into a
 new directory; existing Metin2 outputs are deliberately not overwritten.
+
+Optional native decoder check (Windows x64 Python): set `M2_GRANNY_DLL` to
+an absolute path to the locally licensed 64-bit Granny runtime used by your
+WorldEditor before launching wow.export. The isolated Python process calls
+GrannyReadEntireFileFromMemory, GrannyGetFileInfo and GrannyFreeFile; a null
+return, exception or decoder crash prevents publishing the staged Metin2
+outputs. A successful report has `nativeDecoder: native-read-pass`; this is
+not a full render, material, animation or client acceptance test. Without the
+environment variable the report says `nativeDecoder: not-tested`.

@@ -6,6 +6,7 @@ import argparse
 import collections
 import json
 import math
+import os
 import struct
 import sys
 import zlib
@@ -198,6 +199,40 @@ def validate_static_structure(file, expected_meshes):
     return {"modelCount":len(models),"skeletonCount":len(skeletons),"materialCount":len(materials),"textureCount":len(textures)}
 
 
+def native_granny_probe(file, dll_path):
+    """Optional real decoder gate in this isolated Python process."""
+    import ctypes
+    if sys.platform != "win32" or ctypes.sizeof(ctypes.c_void_p) != 8:
+        raise RuntimeError("M2_GRANNY_DLL requires 64-bit Windows Python")
+    dll = Path(dll_path)
+    if not dll.is_absolute() or not dll.is_file():
+        raise ValueError("M2_GRANNY_DLL must point to the existing absolute local Granny DLL")
+    data = file.read_bytes()
+    if len(data) > 0x7fffffff:
+        raise ValueError("GR2 exceeds native decoder size limit")
+    buffer = ctypes.create_string_buffer(data)
+    with os.add_dll_directory(str(dll.parent)):
+        lib = ctypes.WinDLL(str(dll))
+        read = lib.GrannyReadEntireFileFromMemory
+        read.argtypes = [ctypes.c_int32, ctypes.c_void_p]
+        read.restype = ctypes.c_void_p
+        info = lib.GrannyGetFileInfo
+        info.argtypes = [ctypes.c_void_p]
+        info.restype = ctypes.c_void_p
+        free = lib.GrannyFreeFile
+        free.argtypes = [ctypes.c_void_p]
+        free.restype = None
+        handle = read(len(data), buffer)
+        if not handle:
+            raise ValueError("Native Granny decoder rejected GR2")
+        try:
+            if not info(handle):
+                raise ValueError("Native Granny returned no FileInfo")
+        finally:
+            free(handle)
+    return "native-read-pass"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--writer-root", type=Path, required=True)
@@ -269,10 +304,12 @@ def main():
         raise ValueError("GR2 roundtrip changed triangle geometry or winding")
     if len(parsed) != len(meshes):
         raise ValueError("GR2 roundtrip changed mesh count")
+    dll_path = os.environ.get("M2_GRANNY_DLL", "").strip()
+    native_status = native_granny_probe(args.output,dll_path) if dll_path else "not-tested"
     result = {"format":"static-raw-gr2","sourceTriangles":sum(expected.values()),
         "outputTriangles":sum(actual.values()),"meshCount":len(meshes),
         "coordinateUnit":"cm","axis":"Z-up","extraScale":1,
-        "roundtripGeometry":"pass","staticStructure":"pass",**structure,"clientCompatibility":"not-tested",
+        "roundtripGeometry":"pass","staticStructure":"pass",**structure,"clientCompatibility":"not-tested","nativeDecoder":native_status,
         "warning":"Self-reader geometry validation is not a native Metin2/Granny runtime acceptance test."}
     args.report.write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(result))

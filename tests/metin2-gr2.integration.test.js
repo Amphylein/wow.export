@@ -18,5 +18,25 @@ test('optional real raw GR2 writer and geometry readback',{skip:!process.env.M2_
   const result=JSON.parse(await fs.readFile(report,'utf8'));
   assert.equal(result.roundtripGeometry,'pass');assert.equal(result.staticStructure,'pass');assert.equal(result.modelCount,1);assert.equal(result.skeletonCount,1);assert.equal(result.materialCount,1);assert.equal(result.textureCount,1);assert.equal(result.sourceTriangles,1);assert.equal(result.outputTriangles,1);
   assert.ok((await fs.stat(output)).size>128);
+  // A CRC-correct file with missing root models must still be rejected.
+  const corrupt=path.join(dir,'missing-model.gr2');
+  await exec(process.env.M2_PYTHON||(process.platform==='win32'?'python.exe':'python3'),['-c',[
+    'import pathlib,struct,zlib,runpy,sys',
+    'src,dst,script=sys.argv[1:]',
+    'data=bytearray(pathlib.Path(src).read_bytes())',
+    'table=32+struct.unpack_from("<I",data,44)[0]',
+    'root_sec,root_off=struct.unpack_from("<II",data,60)',
+    'start=struct.unpack_from("<I",data,table+root_sec*44+4)[0]+root_off',
+    'struct.pack_into("<I",data,start+60,0)',
+    'struct.pack_into("<I",data,40,zlib.crc32(data[table:])&0xffffffff)',
+    'pathlib.Path(dst).write_bytes(data)',
+    'validator=runpy.run_path(script)["validate_static_structure"]',
+    'try:',
+    '    validator(pathlib.Path(dst),[None])',
+    'except ValueError as exc:',
+    '    assert "incomplete model" in str(exc), str(exc)',
+    'else:',
+    '    raise AssertionError("Missing model accepted")'
+  ].join('\n'),output,corrupt,path.join(__dirname,'../tools/obj-to-gr2.py')],{timeout:120000});
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
