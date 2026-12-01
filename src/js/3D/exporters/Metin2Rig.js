@@ -15,24 +15,54 @@ function quaternion(v){
  if(n<1e-8)throw Error('Zero bone quaternion');
  return v.map(x=>x/n);
 }
+function globalTrack(track){
+ return Number.isInteger(track?.globalSeq)&&track.globalSeq>=0&&track.globalSeq!==65535;
+}
 function prepareTrack(track,index,width,defaultValue,duration,m2){
- const global=Number.isInteger(track?.globalSeq)&&track.globalSeq>=0&&track.globalSeq!==65535&&track.globalSeq!==-1;
+ const global=globalTrack(track);
  const slot=global?0:index;
+ if(slot<0)return {times:[],values:[],events:[],fallback:defaultValue};
  const times=Array.from(track?.timestamps?.[slot]||[]),values=Array.from(track?.values?.[slot]||[]);
  const expectedTimes=track?.timestampOffsets?.[slot]?.count,expectedValues=track?.valueOffsets?.[slot]?.count;
  if((expectedTimes!==undefined&&expectedTimes!==times.length)||(expectedValues!==undefined&&expectedValues!==values.length))throw Error('Unloaded source track offsets');
- if(!times.length&&!values.length)return {times:[],values:[],fallback:defaultValue};
+ if(!times.length&&!values.length)return {times:[],values:[],events:[],fallback:defaultValue};
  if(times.length!==values.length||times.length>65536)throw Error('Unloaded or invalid bone track');
+ if(![0,1].includes(track.interpolation))throw Error('Spline bone track not yet supported');
  const normalized=values.map(v=>width===4?quaternion(v):vector(v,width));
- if(global&&normalized.some(v=>v.some((x,i)=>Math.abs(x-normalized[0][i])>1e-7)))throw Error('Animated global sequence not yet supported');
- if(track.interpolation!==1&&normalized.some(v=>v.some((x,i)=>Math.abs(x-normalized[0][i])>1e-7)))throw Error('Nonlinear/step bone track not yet supported');
- if(times.some((t,i)=>!Number.isSafeInteger(t)||t<0||(!global&&t>duration)||(i&&t<=times[i-1])))throw Error('Invalid bone key time');
- return global?{times:[0],values:[normalized[0]],fallback:defaultValue}:{times,values:normalized,fallback:defaultValue};
+ const period=global?m2.globalLoops?.[track.globalSeq]:0;
+ if(global&&(!Number.isInteger(period)||period<=0||period>600000))throw Error('Invalid global sequence duration');
+ if(times.some((t,i)=>!Number.isSafeInteger(t)||t<0||t>(global?period:duration)||(i&&t<=times[i-1])))throw Error('Invalid bone key time');
+ const varying=normalized.some(v=>v.some((x,i)=>Math.abs(x-normalized[0][i])>1e-7));
+ if(!varying)return {times:[0],values:[normalized[0]],events:[0],fallback:defaultValue};
+ const events=new Set(),step=track.interpolation===0;
+ const add=t=>{if(t>=0&&t<=duration){events.add(t);if(events.size>MAX_KEYS)throw Error('Global sequence key budget');}};
+ // A single degree-1 native curve stores all channels. Discrete source
+ // transitions are represented by a one-millisecond ramp, not by a
+ // fabricated long interpolation. Repeated global cycles use the same rule.
+ for(let start=0;start<=duration;start+=period||duration+1){
+  for(const time of times){if(step&&time>0)add(start+time-1);add(start+time);}
+  if(period&&start>0){add(start-1);add(start);}
+ }
+ return {times,values:normalized,events:[...events],fallback:defaultValue,period,step,varying};
+}
+function globalLoopDuration(m2){
+ const gcd=(a,b)=>b?gcd(b,a%b):a;
+ let duration=0;
+ for(const bone of m2.bones||[])for(const tr of [bone.translation,bone.rotation,bone.scale]){
+  if(!globalTrack(tr)||!(tr.timestamps?.[0]?.length>1))continue;
+  const period=m2.globalLoops?.[tr.globalSeq];
+  if(!Number.isSafeInteger(period)||period<=0||period>600000)throw Error('Invalid ambient global period');
+  duration=duration?duration/gcd(duration,period)*period:period;
+  if(duration>600000)throw Error('Combined global loop exceeds 600 seconds');
+ }
+ return duration;
 }
 function sample(track,time,quat=false){
  const {times,values,fallback}=track;if(!times.length)return fallback;
+ if(track.period)time%=track.period;
  if(time<=times[0])return values[0];if(time>=times[times.length-1])return values[values.length-1];
  let lo=0,hi=times.length-1;while(hi-lo>1){const mid=(lo+hi)>>1;if(times[mid]<=time)lo=mid;else hi=mid;}
+ if(track.step)return values[lo];
  const f=(time-times[lo])/(times[hi]-times[lo]),a=values[lo],b=values[hi];
  if(!quat)return a.map((v,i)=>v+(b[i]-v)*f);
  let dot=a.reduce((s,v,i)=>s+v*b[i],0),sign=dot<0?-1:1;dot=Math.min(1,Math.abs(dot));
@@ -94,11 +124,13 @@ function makeRig(m2,indices,t){
  const axes=[t.normal(1,0,0),t.normal(0,1,0),t.normal(0,0,1)];
  const scaleMatrix=s=>Array.from({length:9},(_,i)=>axes.reduce((sum,a,k)=>sum+a[i/3|0]*s[k]*a[i%3],0));
  const clips=[],skipped=[];let keyCount=0;
- for(let ai=0;ai<(m2.animations?.length||0);ai++){
-  const a=m2.animations[ai],name='M2_'+a.id+'_'+a.variationIndex;
+ const candidates=(m2.animations||[]).map((a,ai)=>({a,ai}));
+ try{const duration=globalLoopDuration(m2);if(duration)candidates.push({ai:-1,a:{id:-1,variationIndex:0,duration,flags:0x20}});}catch(err){skipped.push({name:'M2_-1_0',reason:err.message});}
+ for(const {a,ai} of candidates){
+  const name='M2_'+a.id+'_'+a.variationIndex;
   try{
    if(clips.length>=MAX_CLIPS)throw Error('Clip limit');
-   const slot=resolveSlot(m2,ai),original=m2.animations[slot];
+   const slot=ai<0?-1:resolveSlot(m2,ai),original=slot<0?a:m2.animations[slot];
    if(original.duration!==a.duration)throw Error('Alias duration differs from original clip');
    if(!(original.flags&0x20)&&(!m2.animFiles?.has(slot)||m2.metin2RigFailedExternal?.has(slot)))throw Error('External ANIM not loaded');
    if(!Number.isInteger(a.duration)||a.duration<=0||a.duration>600000||!Number.isInteger(a.id)||!Number.isInteger(a.variationIndex))throw Error('Invalid clip metadata');
@@ -112,12 +144,12 @@ function makeRig(m2,indices,t){
     // Additional rotation samples bound the difference between WoW SLERP
     // and the native piecewise-linear quaternion curve.
     const extra=[];
-    for(let k=1;k<ro.times.length;k++){
-     const first=ro.times[k-1],last=ro.times[k];
+    if(ro.varying&&!ro.step)for(let start=0;start<=a.duration;start+=ro.period||a.duration+1)for(let k=1;k<ro.times.length;k++){
+     const first=start+ro.times[k-1],last=Math.min(a.duration,start+ro.times[k]);
      const dot=Math.abs(ro.values[k-1].reduce((s,v,j)=>s+v*ro.values[k][j],0));
      if(dot<.9995)for(let ms=first+33;ms<last;ms+=33){extra.push(ms);if(extra.length+keyCount+clipKeys>MAX_KEYS)throw Error('Animation sampling budget');}
     }
-    const times=[...new Set([0,a.duration,...tr.times,...ro.times,...sc.times,...extra])].sort((a,b)=>a-b);
+    const times=[...new Set([0,a.duration,...tr.events,...ro.events,...sc.events,...extra])].sort((a,b)=>a-b);
     clipKeys+=times.length;if(keyCount+clipKeys>MAX_KEYS)throw Error('Animation key budget');
     const rest=sub(b.pivot,b.parent?bones[b.parent-1].pivot:zero);
     let previous=null;
@@ -135,7 +167,8 @@ function makeRig(m2,indices,t){
  }
  if(!clips.length)throw Error('No supported native bone animation: '+JSON.stringify(skipped.slice(0,8)));
  // Prefer idle as clip zero, then retain source order.
- clips.sort((a,b)=>Number(b.name==='M2_0_0')-Number(a.name==='M2_0_0'));
+ const rank=c=>c.name==='M2_0_0'?0:c.name==='M2_-1_0'?1:2;
+ clips.sort((a,b)=>rank(a)-rank(b));
  const lines=['M2RIG 1',bones.length+' '+weights.length+' '+clips.length];
  for(const b of bones)lines.push([b.parent,...b.pivot].join(' '));
  for(const v of weights)lines.push(v.join(' '));
@@ -143,6 +176,6 @@ function makeRig(m2,indices,t){
   lines.push(c.name+' '+c.duration);
   for(const keys of c.tracks){lines.push(String(keys.length));for(const key of keys)lines.push(key.join(' '));}
  }
- return {text:lines.join('\n')+'\n',report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,vertexCount:weights.length,animationCount:clips.length,clips:clips.map(({name,duration})=>({name,duration})),skipped,keyCount,collision:'static-rest-pose'}};
+ return {text:lines.join('\n')+'\n',report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,vertexCount:weights.length,animationCount:clips.length,clips:clips.map(({name,duration})=>({name,duration})),skipped,keyCount,globalSequencePolicy:'sampled within each clip; ambient M2_-1_0 uses bounded common period',stepPolicy:'one-millisecond transition approximation',collision:'static-rest-pose'}};
 }
 module.exports={makeRig,resolveSlot,loadRigAnimations};

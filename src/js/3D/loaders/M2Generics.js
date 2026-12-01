@@ -118,6 +118,8 @@ function read_m2_array_array(data, ofs, dataType, useAnims = false, animFiles = 
 function read_m2_track(data, ofs, dataType, useAnims = false, animFiles = new Map(), storeOffsets = false, sequences = null) {
 	const interpolation = data.readUInt16LE();
 	const globalSeq = data.readUInt16LE();
+	// Global sequence arrays live in the M2, independent of external clip flags.
+	if (globalSeq !== 65535) { sequences = null; useAnims = false; }
 
 	let timestamps, values;
 	let timestampOffsets = null, valueOffsets = null;
@@ -149,14 +151,15 @@ function read_m2_track(data, ofs, dataType, useAnims = false, animFiles = new Ma
  * @param {string} valueType
  */
 function patch_track_animation(track, animIndex, animBuffer, valueType) {
-	if (!track.timestampOffsets || !track.valueOffsets)
-		return;
+	if (track.globalSeq !== 65535 || !track.timestampOffsets || !track.valueOffsets)
+		return false;
 
-	if (animIndex >= track.timestampOffsets.length)
-		return;
+	if (animIndex >= track.timestampOffsets.length || animIndex >= track.valueOffsets.length)
+		return false;
 
 	const tsInfo = track.timestampOffsets[animIndex];
 	const valInfo = track.valueOffsets[animIndex];
+	if (!tsInfo || !valInfo) return false;
 
 	// bounds check: ensure offsets fit within the .anim buffer
 	const VALUE_SIZES = { uint32: 4, int16: 2, float3: 12, float4: 16, compquat: 8, uint8: 1 };
@@ -164,8 +167,8 @@ function patch_track_animation(track, animIndex, animBuffer, valueType) {
 	const tsEnd = tsInfo.offset + tsInfo.count * 4;
 	const valEnd = valInfo.offset + valInfo.count * valElemSize;
 
-	if (tsEnd > animBuffer.byteLength || valEnd > animBuffer.byteLength)
-		return;
+	if (!valElemSize || tsEnd > animBuffer.byteLength || valEnd > animBuffer.byteLength)
+		return false;
 
 	// read timestamps from .anim buffer
 	const timestamps = Array(tsInfo.count);
@@ -173,7 +176,6 @@ function patch_track_animation(track, animIndex, animBuffer, valueType) {
 		animBuffer.seek(tsInfo.offset + (j * 4));
 		timestamps[j] = animBuffer.readUInt32LE();
 	}
-	track.timestamps[animIndex] = timestamps;
 
 	// read values from .anim buffer
 	const values = Array(valInfo.count);
@@ -206,7 +208,9 @@ function patch_track_animation(track, animIndex, animBuffer, valueType) {
 		}
 	}
 
+	track.timestamps[animIndex] = timestamps;
 	track.values[animIndex] = values;
+	return true;
 }
 
 // See https://wowdev.wiki/Common_Types#CAaBox

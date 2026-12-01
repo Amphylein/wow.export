@@ -600,7 +600,7 @@ Standalone M2 export can opt into native Granny bone/vertex-weight and clip
 export. Uses the exact compacted OBJ vertex order and source parent hierarchy,
 with an identity root and stable bone names. Inline linear translation, rotation
 and scale tracks are converted to profile coordinates; constant tracks also
-supported. Animated global loops, step/spline tracks, external SKEL
+supported. Spline tracks, external SKEL
 and skinned billboard hierarchies are explicitly rejected or listed as skipped.
 Do not enable billboard/particle export together with rig v1. WMO remains static.
 Collision remains the original static rest-pose collision; do not use it as
@@ -619,3 +619,11 @@ copy-out pose/composite matrices; see docs/NATIVE_M2_ANIMATION_INTERFACE.md
 in AC_work. Existing CArea motion-0 playback is reused. Source collision is
 still static, and no server or physics behavior is changed. Native readback
 checks actual SDK samples at time zero and clip midpoint.
+
+Global M2 tracks now read inline regardless of clip external flags; external
+ANIM patching skips global tracks. Each native clip samples the source global
+periods, and a separate `M2_-1_0` ambient loop is produced when their combined
+period is <=600 seconds. The loop is preferred over non-idle ordinary clips.
+Ordinary clip replays reset the global phase. Step transitions are approximated
+by a 1 ms ramp because v1 uses one linear curve per channel. Spline interpolation
+remains unsupported; it is not guessed or flattened.

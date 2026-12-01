@@ -38,3 +38,20 @@ test('external loader called once per original slot, reports failure',async()=>{
  const calls=[];m.loadAnimsForIndex=async i=>{calls.push(i);return false;};
  await loadRigAnimations(m);assert.deepEqual(calls,[0]);assert.equal(m.metin2RigFailedExternal.has(0),true);
 });
+
+test('ambient global tracks export a common-period loop, independent of ordinary slots',()=>{
+ const m=fixture();m.animations=[];m.globalLoops=[1000,1500];
+ m.bones[1].rotation=undefined;
+ m.bones[1].translation=track([[0,0,0],[0,2,0]]);m.bones[1].translation.globalSeq=0;
+ m.bones[0].translation=track([[0,0,0],[0,0,2]],[0,1500]);m.bones[0].translation.globalSeq=1;
+ const r=makeRig(m,[0,1,2],t);assert.deepEqual(r.report.clips,[{name:'M2_-1_0',duration:3}]);
+ const lines=r.text.trim().split('\n');assert.equal(lines.filter(x=>x.startsWith('1 ')).length>=2,true);
+ assert.equal(lines.at(-1).split(' ')[0],'3');
+});
+test('step bone tracks retain the pre-transition key and reject unsupported spline tracks',()=>{
+ const m=fixture();m.bones[1].rotation=undefined;m.bones[1].translation.interpolation=0;
+ const r=makeRig(m,[0,1,2],t),lines=r.text.trim().split('\n');
+ assert.equal(lines.at(-2).split(' ')[0],'0.999');
+ assert.equal(Number(lines.at(-2).split(' ')[3]),180);assert.equal(Number(lines.at(-1).split(' ')[3]),360);
+ m.bones[1].translation.interpolation=2;assert.throws(()=>makeRig(m,[0,1,2],t),/Spline/);
+});
