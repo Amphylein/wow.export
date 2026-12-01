@@ -133,10 +133,29 @@ struct Rig {
             GrannySetControlLoopCount(control.get(),1);GrannySetControlEaseIn(control.get(),false);GrannySetControlEaseOut(control.get(),false);
             std::unique_ptr<granny_local_pose,decltype(&GrannyFreeLocalPose)> pose(GrannyNewLocalPose(count(bones.size())),GrannyFreeLocalPose);
             require(bool(pose)&&GrannySampleSingleModelAnimation(instance,control.get(),0,count(bones.size()),pose.get()),"native animation sample failed");
-            for(size_t j=0;j<expected.keys.size();++j){
-                const auto* t=GrannyGetLocalPoseTransform(pose.get(),count(j+1));require(t!=nullptr,"native sample bone missing");
-                for(unsigned k=0;k<3;++k)require(std::abs(t->Position[k]-expected.keys[j].front().pos[k])<.01f,"native first-pose sample mismatch");
-            }
+            const auto checkPose=[&](float time){
+                for(size_t j=0;j<expected.keys.size();++j){
+                    const auto* t=GrannyGetLocalPoseTransform(pose.get(),count(j+1));require(t!=nullptr,"native sample bone missing");
+                    const auto& keys=expected.keys[j];
+                    auto next=std::upper_bound(keys.begin(),keys.end(),time,[](float x,const RigKey& k){return x<k.time;});
+                    const auto& lo=next==keys.begin()?keys.front():*(next-1);
+                    const auto& hi=next==keys.end()?keys.back():*next;
+                    const float f=hi.time>lo.time?(time-lo.time)/(hi.time-lo.time):0.f;
+                    for(unsigned k=0;k<3;++k){
+                        const float value=lo.pos[k]+(hi.pos[k]-lo.pos[k])*f;
+                        require(std::isfinite(t->Position[k])&&std::abs(t->Position[k]-value)<.01f+std::abs(value)*.00001f,"native sampled position mismatch");
+                    }
+                    double dot=0,norm=0;
+                    for(unsigned k=0;k<4;++k){const float q=lo.rot[k]+(hi.rot[k]-lo.rot[k])*f;dot+=t->Orientation[k]*double(q);norm+=q*double(q);}
+                    require(std::isfinite(dot)&&norm>0&&std::abs(dot)/std::sqrt(norm)>.998,"native sampled orientation mismatch");
+                    for(unsigned k=0;k<9;++k){const float value=lo.scale[k]+(hi.scale[k]-lo.scale[k])*f;const float actual=t->ScaleShear[k/3][k%3];require(std::isfinite(actual)&&std::abs(actual-value)<.001f+std::abs(value)*.00001f,"native sampled scale mismatch");}
+                }
+            };
+            checkPose(0);
+            const float middle=a->Duration*.5f;
+            GrannySetControlRawLocalClock(control.get(),middle);
+            require(GrannySampleSingleModelAnimation(instance,control.get(),0,count(bones.size()),pose.get()),"native animation midpoint sample failed");
+            checkPose(middle);
         }
     }
 };

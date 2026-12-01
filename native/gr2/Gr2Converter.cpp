@@ -267,7 +267,7 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     granny_skeleton* skeletonRef=&skeleton;granny_model* modelRef=&model;
     granny_art_tool_info art{};art.FromArtToolName="wow.export Metin2";art.ArtToolPointerSize=64;art.UnitsPerMeter=100;
     art.RightVector[0]=1;art.UpVector[2]=1;art.BackVector[1]=-1;
-    granny_exporter_info exporter{};char exporterName[]="Metin2 native GR2";exporter.ExporterName=exporterName;exporter.ExporterMajorRevision=1;
+    granny_exporter_info exporter{};char staticExporterName[]="Metin2 native GR2",rigExporterName[]="Metin2 native M2 rig";exporter.ExporterName=rig?rigExporterName:staticExporterName;exporter.ExporterMajorRevision=1;
     granny_file_info info{};info.ArtToolInfo=&art;info.ExporterInfo=&exporter;info.FromFileName=modelName.c_str();
     info.TextureCount=count(texRefs.size());info.Textures=ptrOrNull(texRefs);
     info.MaterialCount=count(matRefs.size());info.Materials=ptrOrNull(matRefs);

@@ -612,3 +612,10 @@ M2 loader, verifies original offset counts, and supports aliases with matching
 durations. Invalid aliases and missing or incomplete external tracks are reported.
 Rotation intervals include extra samples at 33 ms to approximate source SLERP.
 Native SDK integration fixture exercises mixed weights and two clips.
+
+Native rig assets are marked via Granny ExporterInfo (`Metin2 native M2 rig`,
+major revision 1). AC_work exposes clip selection, local-clock seeking and
+copy-out pose/composite matrices; see docs/NATIVE_M2_ANIMATION_INTERFACE.md
+in AC_work. Existing CArea motion-0 playback is reused. Source collision is
+still static, and no server or physics behavior is changed. Native readback
+checks actual SDK samples at time zero and clip midpoint.
