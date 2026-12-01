@@ -45,7 +45,7 @@ class M2Loader {
 			const nextChunkPos = this.data.offset + chunkSize;
 	
 			switch (chunkID) {
-				case constants.MAGIC.MD21: await this.parseChunk_MD21(); break;
+				case constants.MAGIC.MD21: await this.parseChunk_MD21(chunkSize); break;
 				case CHUNK_SFID: this.parseChunk_SFID(chunkSize); break;
 				case CHUNK_TXID: this.parseChunk_TXID(); break;
 				case CHUNK_SKID: this.parseChunk_SKID(); break;
@@ -329,7 +329,7 @@ class M2Loader {
 	/**
 	 * Parse MD21 chunk.
 	 */
-	async parseChunk_MD21() {
+	async parseChunk_MD21(chunkSize) {
 		const ofs = this.data.offset;
 
 		const magic = this.data.readUInt32LE();
@@ -366,6 +366,7 @@ class M2Loader {
 		// this.data.move(8); // camera_lookup_table
 		// this.data.move(8); // ribbon_emitters
 		// this.data.move(8); // particle_emitters
+		this.metin2EmitterHeaders=require('./M2FxInventory').readEmitterHeaders(this.data,ofs,chunkSize);
 		
 		// // if 0x8 is set, textureCombinerCombos
 		// if (this.flags & 0x8)

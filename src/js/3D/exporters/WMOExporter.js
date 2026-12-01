@@ -693,7 +693,7 @@ class WMOExporter {
 					}
 					const model=cache.get(id);
 					Metin2Doodads.appendDoodad(render,parts,model,instance,i,model.materialFor);
-					instanceReport.push({instanceIndex:i,fileDataID:id,position:instance.position,rotation:instance.rotation,scale:instance.scale});
+					instanceReport.push({instanceIndex:i,fileDataID:id,position:instance.position,rotation:instance.rotation,scale:instance.scale,sourceFx:require('../loaders/M2FxInventory').summarizeM2Fx(model.m2)});
 				}
 			}
 			const files = await Metin2Export.exportStatic(out, render, parts, config, helper,

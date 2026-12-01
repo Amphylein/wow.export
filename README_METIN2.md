@@ -520,3 +520,10 @@ are supported. This option is independent of UV animation and off by default.
 Rebuild both the native GR2 converter and the shared EterGrnLib before testing.
 The report includes animatedColorMeshCount and per-material animatedColor.
 No particles, ribbons, skeletal or billboard animation are introduced by this change.
+
+The source metadata now includes a per-M2 (including every baked WMO doodad)
+sourceFx inventory: source version, bone flags for spherical/cylindrical
+billboards, animation count and the original ribbon/particle header counts.
+Unknown or invalid counts are reported as null. These header-only records are
+not emitter simulation, billboard transforms or skeletal animation export.
+Use them to identify which real assets exercise the next runtime features.
