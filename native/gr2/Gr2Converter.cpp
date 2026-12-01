@@ -82,10 +82,12 @@ struct Mesh {
     granny_mesh mesh{};
 };
 struct Material {
-    std::string name,filename;
+    std::string name,filename,diffuseName;
     int width=0,height=0;
     granny_texture texture{};
     granny_material material{};
+    granny_material diffuse{};
+    granny_material_map diffuseMap{};
 };
 using Materials=std::map<std::string,Material>;
 static Materials readMaterials(const fs::path& p) {
@@ -163,7 +165,26 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
             m.texture.TextureType=GrannyColorMapTextureType;
             m.texture.Encoding=GrannyUserTextureEncoding;
             m.texture.Width=m.width;m.texture.Height=m.height;
-            m.material.Texture=&m.texture;texRefs.push_back(&m.texture);
+            // Metin2 queries GrannyDiffuseColorTexture via the SDK, not
+            // merely material.Texture. Link an explicit leaf texture material.
+            m.diffuseName=m.name+"_Diffuse";
+            m.diffuse.Name=m.diffuseName.c_str();
+            m.diffuse.Texture=&m.texture;
+            m.material.Texture=&m.texture;
+            m.material.MapCount=1;
+            m.material.Maps=&m.diffuseMap;
+            m.diffuseMap.Material=&m.diffuse;
+            // Exporters use different channel labels; select a label that
+            // the actual linked Granny runtime recognizes as diffuse.
+            static const char* const usages[]={"Diffuse Color","Diffuse","DiffuseColor","diffuse","Color","Base Color","BaseColor","map1"};
+            bool found=false;
+            for(const char* usage:usages){
+                m.diffuseMap.Usage=usage;
+                if(GrannyGetMaterialTextureByType(&m.material,GrannyDiffuseColorTexture)==&m.texture){found=true;break;}
+            }
+            if(!found)throw std::runtime_error("SDK does not recognize a diffuse material channel for "+m.name);
+            texRefs.push_back(&m.texture);
+            matRefs.push_back(&m.diffuse);
         }
         matRefs.push_back(&m.material);
     }
@@ -230,7 +251,12 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
         auto& expected=materials.at(src.material);
         if(!expected.filename.empty()){
             auto* t=GrannyGetMaterialTextureByType(mat,GrannyDiffuseColorTexture);
-            require(t&&t->FromFileName&&expected.filename==t->FromFileName,"native diffuse texture mismatch");
+            require(mat->MapCount==1&&mat->Maps&&mat->Maps[0].Usage&&mat->Maps[0].Material&&mat->Maps[0].Material->Texture,"native diffuse map missing");
+            if(!t||!t->FromFileName||expected.filename!=t->FromFileName){
+                throw std::runtime_error("native diffuse texture mismatch: material="+src.material+
+                    ", channel="+mat->Maps[0].Usage+", expected="+expected.filename+
+                    ", actual="+(t&&t->FromFileName?std::string(t->FromFileName):std::string("<null>")));
+            }
         }
         require(GrannyGetMeshVertexCount(m)==count(src.vertices.size())&&GrannyGetMeshIndexCount(m)==count(src.indices.size()),"native geometry count mismatch");
         std::vector<granny_pnt332_vertex> v(src.vertices.size());std::vector<granny_uint16> ix(src.indices.size());
