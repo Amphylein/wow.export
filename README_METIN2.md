@@ -472,3 +472,21 @@ Alternatively paste the converter executable's absolute path into the new
 `Native GR2 converter` settings field and Apply. This persists the choice;
 the environment variable is only required for the optional test or if the
 settings field is blank.
+
+## Embedded static WoW FX materials and DDS mirroring
+
+Native GR2 exports preserve supported M2/WMO blend modes and render flags in
+versioned material ExtendedData (M2FXVersion, M2FXBlend, M2FXFlags). Material
+aliases distinguish meshes that share textures but use different render states.
+Requires matching EterGrnLib updates on AC_work feature/advanced-3d-physics.
+Rebuild the native converter and wow.export together. Static geometry and collision
+remain unchanged. Unsupported blend modes or missing textures appear in the export
+report source.fxMaterials.warnings. This is not a dynamic particle, skeletal,
+billboard or UV-animation exporter. Test opaque+FX mixed assets in editor and client.
+
+Enable Copy DDS to the game texture folder automatically in settings. If Local DDS
+folder is blank, the absolute Game texture prefix is used as the real directory.
+Otherwise the explicit local directory is used (e.g. a development pack folder).
+DDS remain in the normal export bundle as well. Existing identical DDS are reused;
+conflicting files fail without overwriting. New mirrored files are rolled back if
+export publication fails. This setting is opt-in.

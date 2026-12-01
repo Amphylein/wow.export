@@ -82,6 +82,8 @@
 	"metin2PythonPath": "",
 	"metin2Gr2WriterRoot": "",
 	"metin2TexturePrefix": "",
+	"metin2MirrorDDS": false,
+	"metin2DDSMirrorDirectory": "",
 	"metin2AllowNonDDS": false,
 	"metin2Profiles": [],
 	"metin2SelectedProfile": "",

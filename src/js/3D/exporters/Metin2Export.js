@@ -12,6 +12,7 @@ const { measureVertices } = require('./Metin2Measurements');
 const { previewHtml } = require('./Metin2Preview');
 const { prepareTextures, writeGr2 } = require('./Metin2NativeAdapters');
 const { bindMaterials } = require('./Metin2FxMaterials');
+const { mirrorDDS } = require('./Metin2DDSMirror');
 
 function checkMesh(verts,indices,label) {
  if(!verts || !indices || verts.length%3 || indices.length%3) throw new Error(label+': missing or malformed triangle data');
@@ -251,7 +252,8 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    const triangleCount=selected.length/3;
    if(gr2Result.outputTriangles!==triangleCount)throw new Error('GR2 triangle count does not match rendered source');
   }
-  const report={version:2,source:metadata,units:'centimetres',axis:'Z-up',scale:t.scale,gr2:gr2Result,dds:nativeTextures.details,previewWritten:writePreview,
+  const ddsMirror=await mirrorDDS(nativeTextures.files,temporary,directory,config,published,cancel);
+  const report={version:2,source:metadata,ddsMirror,units:'centimetres',axis:'Z-up',scale:t.scale,gr2:gr2Result,dds:nativeTextures.details,previewWritten:writePreview,
    rotationDegreesXYZ:t.angles,pivotMode:t.pivotMode,pivotBeforeRebaseCm:t.pivot,
    sourceMeasurement,renderBoundsCm:t.boundsCm,renderDimensionsCm:targetDimensionsCm,renderHeightCm:targetDimensionsCm[2],collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
    amphycolWritten:useGenerator,validation,geometryBudgetCm:useGenerator?0.01:null,
@@ -272,7 +274,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    await fsp.link(path.join(temporary,name),dest); // exclusive atomic publish on same filesystem
    published.push(dest);
   }
-  return published;
+  return names.map(name=>path.join(directory,name));
  }catch(e){
   for(const dest of published.reverse())await fsp.unlink(dest).catch(()=>{});
   throw e;
