@@ -169,7 +169,7 @@ function collisionObj(parts,t) {
 async function exportStatic(out, obj, parts, config, helper, metadata = {}, materials = null) {
  const nativeFx=!!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim();
  if(config.metin2WriteGr2===true&&nativeFx&&config.metin2PreserveFx!==false){
-  const fx=bindMaterials(obj,materials);obj=fx.obj;materials=fx.materials;metadata={...metadata,fxMaterials:fx.report};
+  const fx=bindMaterials(obj,materials,{animateUV:config.metin2AnimateUV===true});obj=fx.obj;materials=fx.materials;metadata={...metadata,fxMaterials:fx.report};
  }
  const selected = renderIndices(obj);
  const sourceMeasurement = measureVertices(obj.verts, selected, 'Y');
@@ -253,7 +253,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    if(gr2Result.outputTriangles!==triangleCount)throw new Error('GR2 triangle count does not match rendered source');
   }
   const ddsMirror=await mirrorDDS(nativeTextures.files,temporary,directory,config,published,cancel);
-  const report={version:2,source:metadata,ddsMirror,units:'centimetres',axis:'Z-up',scale:t.scale,gr2:gr2Result,dds:nativeTextures.details,previewWritten:writePreview,
+  const report={version:2,source:metadata,ddsMirror,units:'centimetres',axis:'Z-up',scale:t.scale,gr2:gr2Result,dds:nativeTextures.details,materialBindings:nativeTextures.materials.map(m=>({name:m.name,texture:m.gr2Texture,fxMode:m.fxMode??null,fxFlags:m.fxFlags??null,animatedUV:!!m.fxUV})),previewWritten:writePreview,
    rotationDegreesXYZ:t.angles,pivotMode:t.pivotMode,pivotBeforeRebaseCm:t.pivot,
    sourceMeasurement,renderBoundsCm:t.boundsCm,renderDimensionsCm:targetDimensionsCm,renderHeightCm:targetDimensionsCm[2],collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
    amphycolWritten:useGenerator,validation,geometryBudgetCm:useGenerator?0.01:null,

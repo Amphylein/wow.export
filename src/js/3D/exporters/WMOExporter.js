@@ -61,7 +61,7 @@ class WMOExporter {
 	 * @param {boolean} [glbMode=false]
 	 * @returns {{ textureMap: Map, materialMap: Map, texture_buffers: Map, files_to_cleanup: Array }}
 	 */
-	async exportTextures(out, mtl = null, helper, raw = false, glbMode = false) {
+	async exportTextures(out, mtl = null, helper, raw = false, glbMode = false, metin2Profile = false) {
 		const config = core.view.config;
 		const casc = core.view.casc;
 
@@ -131,7 +131,7 @@ class WMOExporter {
 					continue;
 
 				try {
-					let texFile = fileDataID + (raw ? '.blp' : '.png');
+					let texFile = metin2Profile && !raw ? 'm2_source_'+fileDataID+(useAlpha?'_rgba':'_rgb')+'.png' : fileDataID + (raw ? '.blp' : '.png');
 					let texPath = path.join(path.dirname(out), texFile);
 
 					// Default MTl name to the file ID (prefixed for Maya).
@@ -142,7 +142,7 @@ class WMOExporter {
 						fileName = listfile.getByID(fileDataID);
 
 					// If we have a valid file name, use it for the material name.
-					if (fileName !== undefined) {
+					if (!metin2Profile && fileName !== undefined) {
 						matName = 'mat_' + path.basename(fileName.toLowerCase(), '.blp');
 						
 						// Remove spaces from material name for MTL compatibility.
@@ -151,7 +151,7 @@ class WMOExporter {
 					}
 
 					// Map texture files relative to shared directory.
-					if (config.enableSharedTextures) {
+					if (!metin2Profile && config.enableSharedTextures) {
 						if (fileName !== undefined) {
 							// Replace BLP extension with PNG.
 							if (raw === false)
@@ -177,7 +177,7 @@ class WMOExporter {
 
 						if (!file_existed)
 							files_to_cleanup.push(texPath);
-					} else if (config.overwriteFiles || !file_existed) {
+					} else if (metin2Profile || config.overwriteFiles || !file_existed) {
 						const data = await casc.getFile(fileDataID);
 
 						log.write('Exporting WMO texture %d -> %s', fileDataID, texPath);
@@ -383,7 +383,7 @@ class WMOExporter {
 
 		helper.setCurrentTaskName(wmoName + ' textures');
 
-		const texMaps = await this.exportTextures(out, mtl, helper);
+		const texMaps = await this.exportTextures(out, mtl, helper, false, false, metin2Profile);
 
 		if (helper.isCancelled())
 			return;
@@ -677,7 +677,7 @@ class WMOExporter {
 						await exporter.m2.load();
 						const skin = await exporter.m2.getSkin(0);
 						const localMTL = new MTLWriter(mtl.out);
-						const textures = await exporter.exportTextures(path.dirname(out), false, localMTL, helper);
+						const textures = await exporter.exportTextures(path.dirname(out), false, localMTL, helper, false, false, true);
 						if (helper.isCancelled()) return;
 						const rename = new Map();
 						for (const material of localMTL.materials) {

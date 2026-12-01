@@ -76,6 +76,7 @@
 	"metin2WritePreview": true,
 	"metin2WriteGr2": false,
 	"metin2PreserveFx": true,
+	"metin2AnimateUV": false,
 	"metin2WriteDDS": false,
 	"metin2DDSFormat": "BC3_UNORM",
 	"metin2TexconvPath": "",

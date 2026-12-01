@@ -501,3 +501,12 @@ Preserve WoW material FX and supported UV animation is enabled by default for
 native GR2; disable this setting to fall back to the original static material
 export while diagnosing compatibility. The native converter accepts the legacy
 4-column material table, the 6-column FX table and the 7-column UV table.
+
+## Texture identity regression fix
+
+DDS names are now m2tex_<SHA-256 of DDS bytes>.dds, independent of material order.
+Native Metin2 OBJ export uses file-data IDs for material identities, regenerates
+its dedicated source PNGs with the requested alpha channels instead of reusing
+shared PNGs, and reports exact material-to-texture bindings. Existing sequential
+DDS are not deleted or overwritten. UV animation is separately opt-in (default
+false) while validating static materials. Re-export and restart the editor.

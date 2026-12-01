@@ -20,12 +20,14 @@ function wmoMaterial(mat){
  return {mode:mat.blendMode??0,flags:(f&1?1:0)|(f&4?2:0),source:'WMO'};
 }
 // A texture can be used with different blend modes; clone by material state.
-function bindMaterials(obj,materials){
- const list=(materials||[]).slice(),byName=new Map(list.map(m=>[m.name,m]));
+function bindMaterials(obj,materials,{animateUV=false}={}){
+ const list=(materials||[]).slice(),byName=new Map();
+ for(const m of list){const old=byName.get(m.name);if(old&&old.file!==m.file)throw new Error('Conflicting source material name: '+m.name);byName.set(m.name,m);}
  const aliases=new Map(),warnings=[],counts={};
  let animatedUV=0;
  const meshes=obj.meshes.map(mesh=>{
-  const fx=mesh.metin2Fx;
+  const sourceFx=mesh.metin2Fx;
+  const fx=sourceFx&&!animateUV?{...sourceFx,uv:''}:sourceFx;
   if(!fx)return mesh;
   for(const w of fx.uvWarnings||[])warnings.push(w+' on '+mesh.name);
   if(!fx.mode&&!fx.flags&&!fx.uv)return mesh;

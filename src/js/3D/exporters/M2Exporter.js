@@ -87,7 +87,7 @@ class M2Exporter {
 	 * @param {boolean} [glbMode=false]
 	 * @returns {Map<number, string>}
 	 */
-	async exportTextures(out, raw = false, mtl = null, helper, fullTexPaths = false, glbMode = false) {
+	async exportTextures(out, raw = false, mtl = null, helper, fullTexPaths = false, glbMode = false, metin2Profile = false) {
 		const config = core.view.config;
 		const validTextures = new Map();
 		const texture_buffers = new Map();
@@ -108,7 +108,7 @@ class M2Exporter {
 			try {
 				let texFile = 'data-' + textureName + '.png';
 				let texPath = path.join(out, texFile);
-				const matName = 'mat_' + textureName;
+				const matName = metin2Profile ? 'mat_data_' + textureName : 'mat_' + textureName;
 				const data = BufferWrapper.fromBase64(dataTexture.replace(/^data[^,]+,/,''));
 
 				if (glbMode) {
@@ -170,14 +170,14 @@ class M2Exporter {
 
 			if (!Number.isNaN(texFileDataID) && texFileDataID > 0) {
 				try {
-					let texFile = texFileDataID + (raw ? '.blp' : '.png');
+					let texFile = metin2Profile && !raw ? 'm2_source_'+texFileDataID+(useAlpha?'_rgba':'_rgb')+'.png' : texFileDataID + (raw ? '.blp' : '.png');
 					let texPath = path.join(out, texFile);
 
 					// Default MTL name to the file ID (prefixed for Maya).
 					let matName = 'mat_' + texFileDataID;
 					let fileName = listfile.getByID(texFileDataID);
 
-					if (fileName !== undefined) {
+					if (!metin2Profile && fileName !== undefined) {
 						matName = 'mat_' + path.basename(fileName.toLowerCase(), '.blp');
 
 						// Remove spaces from material name for MTL compatibility.
@@ -186,7 +186,7 @@ class M2Exporter {
 					}
 
 					// Map texture files relative to its own path.
-					if (config.enableSharedTextures) {
+					if (!metin2Profile && config.enableSharedTextures) {
 						if (fileName !== undefined) {
 							// Replace BLP extension with PNG.
 							if (raw === false)
@@ -212,7 +212,7 @@ class M2Exporter {
 
 						if (!file_existed)
 							files_to_cleanup.push(texPath);
-					} else if (config.overwriteFiles || !file_existed) {
+					} else if (metin2Profile || config.overwriteFiles || !file_existed) {
 						const data = await core.view.casc.getFile(texFileDataID);
 						log.write('Exporting M2 texture %d -> %s', texFileDataID, texPath);
 
@@ -748,7 +748,7 @@ class M2Exporter {
 			obj.addUVArray(this.m2.uv2);
 
 		// Textures
-		const validTextures = await this.exportTextures(outDir, false, mtl, helper);
+		const validTextures = await this.exportTextures(outDir, false, mtl, helper, false, false, metin2Profile);
 		for (const [texFileDataID, texInfo] of validTextures)
 			fileManifest?.push({ type: 'PNG', fileDataID: texFileDataID, file: texInfo.matPath });
 
