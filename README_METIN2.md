@@ -562,3 +562,13 @@ with source lifetime curves and atlas cells; complex flags, animated emission,
 external tracks, tails, ribbons, model particles and moving bones are not supported.
 Rebuild the native converter and EterGrnLib together. The GR2 report verifies the
 particle payload survived SDK readback, not visual parity.
+
+## Particle payload v2
+
+Adds plane/sphere head emitters, source twinkle parameters, fixed16 lifetime
+normalization, duplicate-key handling, Z-source direction and three static
+texture layers. Layer scaling and packed texture IDs are retained; animated
+multi-texture scroll and nonzero compressed gravity are rejected. Fixed-function
+multi-texture composition is experimental, not a reconstruction of the WoW pixel
+shader. Rebuild the client/editor for v2; native converter stores the opaque
+string and does not need a format change. V1 payloads remain readable.
