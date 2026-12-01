@@ -1,0 +1,142 @@
+// Included by Gr2Converter.cpp after the shared validation helpers.
+// M2RIG 1 is an internal interchange, not a game asset format.
+struct RigWeight {
+    std::array<granny_uint8,4> weights{},indices{};
+};
+struct RigKey { float time; std::array<float,3> pos; std::array<float,4> rot; std::array<float,9> scale; };
+struct RigClip {
+    std::string name;float duration=0;
+    std::vector<std::vector<RigKey>> keys;
+    std::vector<granny_transform_track> tracks;
+    granny_track_group group{};granny_track_group* groupRef=nullptr;
+    granny_animation animation{};
+};
+struct Rig {
+    std::vector<std::string> names;
+    std::vector<V3> pivots;
+    std::vector<granny_bone> bones;
+    std::vector<RigWeight> weights;
+    std::vector<RigClip> clips;
+    std::vector<granny_animation*> animations;
+    std::vector<granny_track_group*> groups;
+    std::vector<std::unique_ptr<granny_curve2,decltype(&GrannyFreeCurve)>> curves;
+    static constexpr size_t MaxKeys=2000000;
+    explicit Rig(const fs::path& path) {
+        auto f=input(path);f.imbue(std::locale::classic());
+        std::string magic;unsigned version=0,n=0,v=0,a=0;
+        require(bool(f>>magic>>version>>n>>v>>a)&&magic=="M2RIG"&&version==1&&n>=1&&n<=255&&v>=1&&v<=1000000&&a>=1&&a<=128,"invalid rig header");
+        names.resize(n+1);pivots.resize(n+1);bones.resize(n+1);weights.resize(v);clips.resize(a);
+        names[0]=RootName;
+        for(unsigned i=1;i<=n;++i){
+            auto digits=std::to_string(i-1);names[i]="M2Bone_"+std::string(3-digits.size(),'0')+digits;
+            int parent=-1;require(bool(f>>parent)&&parent>=0&&parent<int(i),"invalid rig parent");
+            bones[i].ParentIndex=parent;for(float& x:pivots[i])x=number(f);
+        }
+        bones[0].ParentIndex=GrannyNoParentBone;
+        const float identityQ[]={0,0,0,1},identityS[]={1,0,0,0,1,0,0,0,1};
+        for(unsigned i=0;i<=n;++i){
+            auto& b=bones[i];b.Name=names[i].c_str();
+            V3 local=pivots[i];if(i)for(unsigned j=0;j<3;++j)local[j]-=pivots[b.ParentIndex][j];
+            GrannySetTransformWithIdentityCheck(&b.LocalTransform,local.data(),identityQ,identityS);
+            for(unsigned j=0;j<4;++j)b.InverseWorld4x4[j][j]=1;
+            for(unsigned j=0;j<3;++j)b.InverseWorld4x4[3][j]=-pivots[i][j];
+        }
+        for(auto& w:weights){
+            unsigned total=0;
+            for(auto& x:w.weights){unsigned val=0;require(bool(f>>val)&&val<=255,"invalid rig weight");x=granny_uint8(val);total+=val;}
+            require(total==255,"rig weights do not sum to 255");
+            for(auto& x:w.indices){unsigned val=0;require(bool(f>>val)&&val<=n,"invalid rig vertex bone index");x=granny_uint8(val);}
+        }
+        size_t keyBudget=0;
+        for(auto& clip:clips){
+            require(bool(f>>clip.name>>clip.duration)&&clip.name.size()<=64&&clip.name.find_first_not_of("M2_0123456789-")==std::string::npos&&std::isfinite(clip.duration)&&clip.duration>0&&clip.duration<=600,"invalid rig clip");
+            clip.keys.resize(n);
+            for(auto& keys:clip.keys){
+                unsigned k=0;require(bool(f>>k)&&k>=2&&k<=MaxKeys-keyBudget,"invalid rig key count");keyBudget+=k;keys.resize(k);
+                for(unsigned j=0;j<k;++j){
+                    auto& x=keys[j];x.time=number(f);
+                    require(x.time>=0&&x.time<=clip.duration&&(!j||x.time>keys[j-1].time),"invalid rig key time");
+                    for(float& val:x.pos)val=number(f);
+                    for(float& val:x.rot)val=number(f);
+                    for(float& val:x.scale)val=number(f);
+                    double norm=0;for(float val:x.rot)norm+=val*double(val);
+                    require(std::abs(norm-1)<.001,"invalid rig quaternion");
+                }
+                require(keys.front().time==0&&keys.back().time==clip.duration,"rig clip endpoints missing");
+            }
+        }
+        std::string trailing;require(!(f>>trailing),"unexpected rig data");
+    }
+    template<size_t N> granny_curve2 curve(const std::vector<RigKey>& keys,std::array<float,N> RigKey::* field){
+        std::vector<float> times,values;times.reserve(keys.size());values.reserve(keys.size()*N);
+        for(const auto& k:keys){times.push_back(k.time);const auto& a=k.*field;values.insert(values.end(),a.begin(),a.end());}
+        auto* builder=GrannyBeginCurve(GrannyCurveDataDaK32fC32fType,1,count(N),count(keys.size()));
+        require(builder!=nullptr,"GrannyBeginCurve failed");
+        GrannyPushCurveKnotArray(builder,times.data());GrannyPushCurveControlArray(builder,values.data());
+        auto* p=GrannyEndCurve(builder);require(p!=nullptr,"GrannyEndCurve failed");
+        curves.emplace_back(p,GrannyFreeCurve);
+        require(GrannyCurveFormatIsInitializedCorrectly(p,true),"invalid created Granny curve");
+        return *p;
+    }
+    void buildAnimations(const std::string& modelName){
+        for(auto& clip:clips){
+            clip.tracks.resize(clip.keys.size());
+            for(size_t j=0;j<clip.keys.size();++j){
+                auto& track=clip.tracks[j];track.Name=names[j+1].c_str();
+                track.PositionCurve=curve(clip.keys[j],&RigKey::pos);
+                track.OrientationCurve=curve(clip.keys[j],&RigKey::rot);
+                track.ScaleShearCurve=curve(clip.keys[j],&RigKey::scale);
+            }
+            clip.group.Name=modelName.c_str();
+            clip.group.TransformTrackCount=count(clip.tracks.size());clip.group.TransformTracks=clip.tracks.data();
+            GrannyMakeIdentity(&clip.group.InitialPlacement);GrannyResortTrackGroup(&clip.group);
+            clip.groupRef=&clip.group;
+            clip.animation.Name=clip.name.c_str();clip.animation.Duration=clip.duration;
+            clip.animation.TimeStep=1.f/30;clip.animation.Oversampling=1;
+            clip.animation.TrackGroupCount=1;clip.animation.TrackGroups=&clip.groupRef;
+            // Do not infer loop semantics from an M2 ID. The caller chooses.
+            clip.animation.DefaultLoopCount=1;clip.animation.Flags=GrannyAnimationDefaultLoopCountValid;
+            groups.push_back(&clip.group);animations.push_back(&clip.animation);
+        }
+    }
+    template<size_t N> void verifyCurve(const granny_curve2& curve,const std::vector<RigKey>& keys,std::array<float,N> RigKey::*field)const{
+        require(GrannyCurveFormatIsInitializedCorrectly(&curve,true)&&GrannyCurveIsTypeDaK32fC32f(&curve)&&GrannyCurveGetDimension(&curve)==count(N)&&GrannyCurveGetDegree(&curve)==1,"native rig curve format mismatch");
+        auto* data=GrannyCurveGetContentsOfDaK32fC32f(&curve);
+        require(data&&data->KnotCount==count(keys.size())&&data->ControlCount==count(keys.size()*N)&&data->Knots&&data->Controls,"native rig curve count mismatch");
+        for(size_t i=0;i<keys.size();++i){
+            require(data->Knots[i]==keys[i].time,"native rig knot mismatch");
+            for(size_t j=0;j<N;++j)require(data->Controls[i*N+j]==(keys[i].*field)[j],"native rig key mismatch");
+        }
+    }
+    void verify(granny_file_info* got,granny_model_instance* instance)const{
+        const auto* skeleton=got->Models[0]->Skeleton;
+        require(skeleton->BoneCount==count(bones.size())&&got->AnimationCount==count(clips.size())&&got->TrackGroupCount==count(clips.size())&&got->Animations&&got->TrackGroups,"native rig root count mismatch");
+        for(size_t i=0;i<bones.size();++i){
+            const auto& b=skeleton->Bones[i];require(b.Name&&names[i]==b.Name&&b.ParentIndex==bones[i].ParentIndex,"native bone hierarchy mismatch");
+            for(int j=0;j<3;++j)require(b.LocalTransform.Position[j]==bones[i].LocalTransform.Position[j]&&b.InverseWorld4x4[3][j]==-pivots[i][j],"native bind pose mismatch");
+        }
+        for(size_t i=0;i<clips.size();++i){
+            const auto& expected=clips[i];auto* a=got->Animations[i];
+            require(a&&a->Name&&expected.name==a->Name&&a->Duration==expected.duration&&a->TrackGroupCount==1&&a->TrackGroups&&a->TrackGroups[0],"native animation mismatch");
+            auto* g=a->TrackGroups[0];require(g->TransformTrackCount==count(expected.keys.size()),"native animation track count mismatch");
+            granny_int32x gi=-1;require(GrannyFindTrackGroupForModel(a,got->Models[0]->Name,&gi)&&gi==0,"native animation/model binding mismatch");
+            for(size_t j=0;j<expected.keys.size();++j){
+                granny_int32x index=-1;require(GrannyFindTrackByName(g,names[j+1].c_str(),&index)&&index>=0&&index<g->TransformTrackCount,"native animation bone missing");
+                const auto& track=g->TransformTracks[index];verifyCurve(track.PositionCurve,expected.keys[j],&RigKey::pos);
+                verifyCurve(track.OrientationCurve,expected.keys[j],&RigKey::rot);verifyCurve(track.ScaleShearCurve,expected.keys[j],&RigKey::scale);
+            }
+            // Exercise the real SDK's controlled-animation binding and sample,
+            // not just the serialized arrays. Validate initial local positions.
+            GrannySetModelClock(instance,0);
+            std::unique_ptr<granny_control,decltype(&GrannyFreeControl)> control(GrannyPlayControlledAnimation(0,a,instance),GrannyFreeControl);
+            require(bool(control),"native animation control failed");
+            GrannySetControlLoopCount(control.get(),1);GrannySetControlEaseIn(control.get(),false);GrannySetControlEaseOut(control.get(),false);
+            std::unique_ptr<granny_local_pose,decltype(&GrannyFreeLocalPose)> pose(GrannyNewLocalPose(count(bones.size())),GrannyFreeLocalPose);
+            require(bool(pose)&&GrannySampleSingleModelAnimation(instance,control.get(),0,count(bones.size()),pose.get()),"native animation sample failed");
+            for(size_t j=0;j<expected.keys.size();++j){
+                const auto* t=GrannyGetLocalPoseTransform(pose.get(),count(j+1));require(t!=nullptr,"native sample bone missing");
+                for(unsigned k=0;k<3;++k)require(std::abs(t->Position[k]-expected.keys[j].front().pos[k])<.01f,"native first-pose sample mismatch");
+            }
+        }
+    }
+};
