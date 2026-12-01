@@ -1,0 +1,95 @@
+'use strict';
+const fs=require('node:fs/promises'),path=require('node:path');
+const crypto=require('node:crypto');
+const {prepareTextures}=require('./Metin2NativeAdapters');
+const {mirrorDDS}=require('./Metin2DDSMirror');
+const {publishTextureIndex}=require('./Metin2TextureStore');
+
+function selection(tiles){
+ const sorted=[...new Set(tiles)].sort((a,b)=>a-b);
+ if(!sorted.length||sorted.some(i=>!Number.isInteger(i)||i<0||i>=4096))throw Error('Select valid terrain tiles');
+ const xs=sorted.map(i=>i%64),ys=sorted.map(i=>Math.floor(i/64));
+ if((Math.max(...xs)-Math.min(...xs)+1)*(Math.max(...ys)-Math.min(...ys)+1)!==sorted.length)throw Error('Select a complete rectangular tile area');
+ return sorted;
+}
+function textureSet(entries){
+ if(!entries.length||entries.length>255)throw Error('Native TextureSet requires 1–255 textures');
+ const lines=['TextureSet','','TextureCount '+entries.length,''],mapping={};
+ entries.forEach((e,i)=>{
+  if(!Number.isSafeInteger(e.sourceFileDataID)||e.sourceFileDataID<=0||Object.hasOwn(mapping,e.sourceFileDataID))throw Error('Invalid or duplicate texture FileDataID');
+  if(typeof e.gr2Texture!=='string'||/["\r\n\0]/.test(e.gr2Texture)||!e.gr2Texture.toLowerCase().endsWith('.dds'))throw Error('Invalid game DDS path');
+  const index=i+1,tag='Texture'+String(index).padStart(3,'0');mapping[e.sourceFileDataID]=index;
+  lines.push('Start '+tag,'    "'+e.gr2Texture+'"','    1.000000','    1.000000','    0.000000','    0.000000','    1','    0','    0','End '+tag,'');
+ });
+ return {mapping,text:lines.join('\r\n')+'\r\n'};
+}
+function usedTextureIDs(adt,ids){
+ if(!Array.isArray(adt.texChunks)||adt.texChunks.length!==256||!adt.diffuseTextureFileDataIDs?.length)throw Error('Modern split texture ADT with MDID is required');
+ for(const chunk of adt.texChunks){
+  if(!chunk?.layers?.length)throw Error('Missing terrain texture layers');
+  for(const layer of chunk.layers){
+   const id=adt.diffuseTextureFileDataIDs[layer.textureId];
+   if(!Number.isSafeInteger(id)||id<=0)throw Error('Invalid terrain diffuse FileDataID');
+   ids.add(id);
+  }
+ }
+ if(ids.size>255)throw Error('Selection uses over 255 terrain textures; export a smaller region');
+}
+// Dependency injection keeps CASC/BLP and NW.js out of synthetic tests.
+async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex}){
+ const sorted=selection(tiles);
+ if(!/^[a-z0-9_-]+$/i.test(mapDir))throw Error('Invalid map directory');
+ const prefix=String(config.metin2TexturePrefix||'d:/ymir work/terrain/wow').trim().replace(/\\/g,'/').replace(/\/+$/,'');
+ if(!/^d:\/ymir work\/[a-z0-9_ /-]+$/i.test(prefix)||prefix.split('/').some(s=>s==='.'||s==='..'))throw Error('Set a game texture prefix under d:/ymir work/');
+ const cfg={...config,metin2TexturePrefix:prefix,metin2WriteDDS:true,metin2DDSFormat:'BC3_UNORM',modelsExportAlpha:true};
+ const base='world/maps/'+mapDir+'/'+mapDir;
+ await fs.mkdir(outputRoot,{recursive:true});
+ const label='wow_'+mapDir.toLowerCase()+'_'+crypto.createHash('sha256').update(sorted.join(',')).digest('hex').slice(0,10)+'_'+crypto.randomBytes(4).toString('hex');
+ const final=path.join(outputRoot,label),stage=await fs.mkdtemp(path.join(outputRoot,'.terrain-stage-')),created=[];
+ const raw=path.join(stage,'raw'),dds=path.join(stage,'dds'),work=path.join(stage,'work'),sets=path.join(stage,'textureset');
+ try{
+  for(const dir of [raw,dds,work,sets])await fs.mkdir(dir);
+  cancel();const wdtData=await casc.getFileByName(base+'.wdt');
+  await wdtData.writeToFile(path.join(raw,mapDir+'.wdt'));
+  const wdt=new WDTLoader(wdtData);await wdt.load();
+  const ids=new Set();
+  for(let i=0;i<sorted.length;i++){
+   cancel();const tile=sorted[i],tileName=mapDir+'_'+Math.floor(tile/64)+'_'+(tile%64),prefixPath=base+'_'+Math.floor(tile/64)+'_'+(tile%64);
+   progress('Reading terrain ADTs',i+1,sorted.length);
+   const entry=wdt.entries?.[tile],rootID=entry?.rootADT||listfile.getByFilename(prefixPath+'.adt'),texID=entry?.tex0ADT||listfile.getByFilename(prefixPath+'_tex0.adt');
+   if(!rootID||!texID)throw Error('Missing root/texture ADT for '+tileName);
+   const root=await casc.getFile(rootID),tex=await casc.getFile(texID);
+   await root.writeToFile(path.join(raw,tileName+'.adt'));
+   await tex.writeToFile(path.join(raw,tileName+'_tex0.adt'));
+   const adt=new ADTLoader(tex);adt.loadTex(wdt);usedTextureIDs(adt,ids);
+  }
+  const materials=[],ordered=[...ids].sort((a,b)=>a-b);
+  for(let i=0;i<ordered.length;i++){
+   cancel();const id=ordered[i],file='m2_source_'+id+'_rgba.png';
+   progress('Extracting terrain textures',i+1,ordered.length);
+   const blp=new BLPFile(await casc.getFile(id));
+   await blp.saveToPNG(path.join(dds,file),0b1111);
+   materials.push({name:'terrain_'+id,file,sourceFileDataID:id,sourceTexturePath:listfile.getByID(id)||null});
+  }
+  progress('Converting terrain DDS',0,ordered.length);
+  const converted=await prepare(materials,dds,label,work,cfg,cancel);
+  const set=textureSet(converted.materials);
+  for(const name of converted.files){
+   cancel();await fs.link(path.join(work,name),path.join(dds,name));
+  }
+  for(const m of materials)await fs.unlink(path.join(dds,m.file));
+  const mirrored=await mirror(converted.files,work,dds,cfg,created,cancel);
+  await publish(converted.roots,converted.entries,created,cancel);
+  const textureSetPath='textureset\\'+label+'.txt';
+  await fs.writeFile(path.join(sets,label+'.txt'),set.text,{flag:'wx'});
+  await fs.writeFile(path.join(stage,'texture-map.json'),JSON.stringify(set.mapping,null,2)+'\n',{flag:'wx'});
+  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,limitations:['Native dominant texture mapping, provisional UV scale','No objects or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
+  await fs.rm(work,{recursive:true,force:true});
+  cancel();await fs.rename(stage,final);
+  return {directory:final,textureCount:ordered.length,textureSet:textureSetPath};
+ }catch(e){
+  for(const file of created.reverse())await fs.unlink(file).catch(()=>{});
+  await fs.rm(stage,{recursive:true,force:true});throw e;
+ }
+}
+module.exports={selection,textureSet,usedTextureIDs,exportTerrainBundle};

@@ -12,6 +12,7 @@ const BLPFile = require('../casc/blp');
 const WDTLoader = require('../3D/loaders/WDTLoader');
 const ADTExporter = require('../3D/exporters/ADTExporter');
 const ADTLoader = require('../3D/loaders/ADTLoader');
+const { exportTerrainBundle } = require('../3D/exporters/Metin2MapExport');
 const ExportHelper = require('../casc/export-helper');
 const WMOExporter = require('../3D/exporters/WMOExporter');
 const WMOLoader = require('../3D/loaders/WMOLoader');
@@ -633,6 +634,8 @@ module.exports = {
 				await this.export_selected_map_as_png();
 			else if (format === 'RAW')
 				await this.export_selected_map_as_raw();
+			else if (format === 'METIN2_TERRAIN')
+				await this.export_selected_map_as_metin2_terrain();
 			else if (format === 'MINIMAP')
 				await this.export_selected_minimap_tiles();
 			else if (format === 'HEIGHTMAPS')
@@ -684,6 +687,31 @@ module.exports = {
 			export_paths?.close();
 			ADTExporter.clearCache();
 			helper.finish();
+		},
+
+		async export_selected_map_as_metin2_terrain() {
+			const tiles = [...this.$core.view.mapViewerSelection];
+			const helper = new ExportHelper(1, 'Metin2 terrain bundle');
+			helper.start();
+			try {
+				const result = await exportTerrainBundle({
+					tiles, mapDir: selected_map_dir,
+					outputRoot: ExportHelper.getExportPath(path.join('maps', selected_map_dir, 'metin2')),
+					config: this.$core.view.config, casc: this.$core.view.casc, listfile, WDTLoader, ADTLoader, BLPFile,
+					cancel: () => { if (this.$core.view.exportCancelled) throw Error('Export cancelled'); },
+					progress: (name, value, max) => {
+						helper.setCurrentTaskName(name);
+						helper.setCurrentTaskMax(max);
+						helper.setCurrentTaskValue(value);
+					}
+				});
+				const stream = this.$core.openLastExportStream();
+				try { await stream?.writeLine('METIN2_TERRAIN:' + result.directory); }
+				finally { stream?.close(); }
+				helper.mark(path.join(ExportHelper.getRelativeExport(result.directory), 'terrain-bundle.json'), true);
+			} catch (e) {
+				helper.mark('Metin2 terrain', false, e.message, e.stack);
+			} finally { helper.finish(); }
 		},
 
 		async export_selected_map_as_raw() {
