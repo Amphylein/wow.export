@@ -20,7 +20,7 @@ function parseRoot(bytes){
  const a=Array.from({length:145},(_,i)=>v.getFloat32(h.start+i*4,true)+v.getFloat32(c.start+112,true));
  const x=v.getFloat32(c.start+108,true),y=v.getFloat32(c.start+104,true);
  if(![x,y,...a].every(Number.isFinite))throw Error("non-finite terrain");
- out.push({x,y,h:a,sourceIndex:out.length,holesLow:v.getUint16(c.start+60,true),flags:v.getUint32(c.start,true),holesHigh:Array.from(bytes.subarray(c.start+20,c.start+28))});
+ out.push({x,y,h:a,sourceIndex:out.length,indexX:v.getUint32(c.start+4,true),indexY:v.getUint32(c.start+8,true),holesLow:v.getUint16(c.start+60,true),flags:v.getUint32(c.start,true),holesHigh:Array.from(bytes.subarray(c.start+20,c.start+28))});
  }
  if(out.length!==256)throw Error("expected 256 root MCNK chunks, got "+out.length);
  return out;
@@ -115,6 +115,66 @@ function nativeTiles(g,sx,sy,mapping){
  }return data;
 }
 
+function parseFlatLiquids(bytes,rootChunks,allowedTypes){
+ const top=chunks(bytes).find(c=>c.tag==="MH2O");
+ if(!top)return {imported:0,skipped:0,types:{}};
+ const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),base=top.start,len=top.size;
+ if(len<3072)throw Error("short MH2O");
+ const types={},summary={imported:0,skipped:0,types};
+ const bound=(offset,size)=>{if(offset<3072||size<0||offset+size>len)throw Error("invalid MH2O offset");return base+offset;};
+ // Header slots are in row-major indexY/indexX order, not file order.
+ for(const c of rootChunks){
+ const slot=c.indexY*16+c.indexX;
+ const hp=base+slot*12,n=v.getUint32(hp+4,true);
+ if(!n)continue;
+ if(n>64)throw Error("excessive MH2O layers");
+ const start=bound(v.getUint32(hp,true),n*24);
+ c.water=[];
+ for(let j=0;j<n;j++){
+ const p=start+j*24,type=v.getUint16(p,true),lo=v.getFloat32(p+4,true),hi=v.getFloat32(p+8,true);
+ types[type]=(types[type]||0)+1;
+ const x=bytes[p+12],y=bytes[p+13],w=bytes[p+14],h=bytes[p+15],bm=v.getUint32(p+16,true);
+ if(!Number.isFinite(lo)||!Number.isFinite(hi)||hi<lo)throw Error("invalid liquid height");
+ if(!allowedTypes.includes(type)||hi-lo>0.01){summary.skipped++;continue;}
+ if(!w||!h||x+w>8||y+h>8){summary.skipped++;continue;}
+ const b=bm?bound(bm,Math.ceil(w*h/8)):0;
+ const mask=new Uint8Array(64);
+ for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){
+ const bit=yy*w+xx;if(!bm||(bytes[b+(bit>>3)]&(1<<(bit&7))))mask[(y+yy)*8+x+xx]=1;
+ }
+ c.water.push({height:(lo+hi)/2,mask});summary.imported++;
+ }
+ }
+ return summary;
+}
+
+function nativeWater(g,sx,sy,scale){
+ const cells=new Uint8Array(128*128).fill(255),levels=[],index=new Map();
+ for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+ const {c,u,v}=at(g,sx*128+x+.5,sy*128+y+.5,16);
+ const bit=Math.min(7,Math.floor(v*8))*8+Math.min(7,Math.floor(u*8));
+ let height=-Infinity;
+ for(const layer of c.water||[])if(layer.mask[bit])height=Math.max(height,layer.height);
+ if(!Number.isFinite(height))continue;
+ const raw=Math.round(((height-g.minH)*96+1000)/scale);
+ if(raw<0||raw>65535)continue; // native editor uses WORD heights
+ if(!index.has(raw)){if(levels.length>=255)throw Error("too many native water levels");index.set(raw,levels.length);levels.push(raw);}
+ cells[y*128+x]=index.get(raw);
+ }
+ const data=new Uint8Array(7+cells.length+levels.length*4),d=new DataView(data.buffer);
+ d.setUint16(0,5426,true);d.setUint16(2,128,true);d.setUint16(4,128,true);data[6]=levels.length;data.set(cells,7);
+ levels.forEach((v,i)=>d.setInt32(7+cells.length+i*4,v,true));
+ return {data,cells,count:levels.length};
+}
+
+function waterAttributes(bytes,cells){
+ if(bytes.length!==6+256*256)throw Error("wrong attr.atr size");
+ const d=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+ if(d.getUint16(0,true)!==2634||d.getUint16(2,true)!==256||d.getUint16(4,true)!==256)throw Error("wrong attr.atr header");
+ const out=new Uint8Array(bytes);
+ for(let y=0;y<256;y++)for(let x=0;x<256;x++){const i=6+y*256+x;out[i]=(out[i]&~2)|(cells[(y>>1)*128+(x>>1)]===255?0:2);}
+ return out;
+}
 function selftest(){
  const all=[];
  for(let y=0;y<16;y++)for(let x=0;x<16;x++){const h=[];for(let r=0;r<17;r++)for(let j=0;j<(r%2?8:9);j++)h.push(x*8+j+(r%2?.5:0)+2*(y*8+r/2));all.push({x:-x*100/3,y:-y*100/3,h,holesLow:0,flags:0,layers:[{id:7},{id:8,alpha:new Uint8Array(4096).fill(x>=8?255:0)}]});}
@@ -156,7 +216,16 @@ function selftest(){
  const west=new DataView(nativeHeight(doubleGrid,1,0,1).buffer),east=new DataView(nativeHeight(doubleGrid,2,0,1).buffer);
  for(let y=-1;y<=129;y++)for(let x=127;x<=129;x++)if(h(west,x,y)!==h(east,x-128,y))throw Error("ADT boundary seam");
 
- return "PASS: binary ADT/tex0 parsing, map dimensions, horizontal/vertical/ADT seams, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
+ const mh=new Uint8Array(3072+24+1),mv=new DataView(mh.buffer);
+ mv.setUint32(0,3072,true);mv.setUint32(4,1,true);mv.setUint16(3072,1,true);mv.setFloat32(3076,10,true);mv.setFloat32(3080,10,true);mh[3086]=2;mh[3087]=2;mv.setUint32(3088,3096,true);mh[3096]=5;
+ const summary=parseFlatLiquids(block("MH2O",mh),[{indexX:0,indexY:0,water:[]}],[1]);
+ if(summary.imported!==1)throw Error("MH2O fixture");
+ all[0].water=[{height:10,mask:Uint8Array.from({length:64},(_,i)=>i===0?1:0)}];
+ const water=nativeWater(g,0,0,1),wv=new DataView(water.data.buffer);
+ if(wv.getUint16(0,true)!==5426||water.count!==1||water.cells[0]!==0||water.cells[2]!==255||wv.getInt32(7+128*128,true)!==1960)throw Error("native water fixture");
+ const atr=new Uint8Array(6+65536),av=new DataView(atr.buffer);av.setUint16(0,2634,true);av.setUint16(2,256,true);av.setUint16(4,256,true);atr[6]=4;
+ const painted=waterAttributes(atr,water.cells);if(painted[6]!==6||painted[10]!==0)throw Error("water attr bits");
+ return "PASS: flat water and attr codec, binary ADT/tex0 parsing, map dimensions, horizontal/vertical/ADT seams, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
 }
 
 const fs=require("node:fs"),path=require("node:path");
@@ -165,7 +234,7 @@ function main(){
  if(args[0]==="--self-test"){console.log(selftest());return;}
  const inspect=args[0]==="--inspect";if(inspect)args.shift();
  const options={};
- for(let i=0;i<args.length;i+=2){if(!["--input","--template","--out","--textures","--wdt"].includes(args[i])||!args[i+1])throw Error("usage: node tools/metin2-map-convert.cjs --input RAW_DIR --template EMPTY_MAP --out NEW_MAP [--textures mapping.json --wdt map.wdt]");options[args[i]]=args[i+1];}
+ for(let i=0;i<args.length;i+=2){if(!["--input","--template","--out","--textures","--wdt","--water-types"].includes(args[i])||!args[i+1])throw Error("usage: node tools/metin2-map-convert.cjs --input RAW_DIR --template EMPTY_MAP --out NEW_MAP [--textures mapping.json --wdt map.wdt]");options[args[i]]=args[i+1];}
  const input=options["--input"],template=options["--template"],out=options["--out"];
  if(!input||(!inspect&&(!template||!out)))throw Error("input required; conversion also requires template and out");
  const files=fs.readdirSync(input).filter(n=>/_\d+_\d+\.adt$/i.test(n)).sort();
@@ -176,14 +245,17 @@ function main(){
  let big=false;
  const readTextures=!!mapping||(inspect&&!!options["--wdt"]);
  if(readTextures){if(!options["--wdt"])throw Error("texture mapping requires WDT for alpha format");const bytes=fs.readFileSync(options["--wdt"]),c=chunks(bytes).find(c=>c.tag==="MPHD");if(!c||c.size<4)throw Error("missing WDT MPHD");big=!!(bytes.readUInt32LE(c.start)&0x84);}
- const all=[];
- for(const name of files){const root=parseRoot(fs.readFileSync(path.join(input,name)));
+ const all=[],waterTypes=options["--water-types"]?options["--water-types"].split(",").map(Number):[];
+ if(waterTypes.some(v=>!Number.isInteger(v)||v<1||v>65535))throw Error("invalid water type IDs");
+ const liquidSummary=[];
+ for(const name of files){const rawBytes=fs.readFileSync(path.join(input,name)),root=parseRoot(rawBytes);
+ if(waterTypes.length||inspect)liquidSummary.push({tile:name,...parseFlatLiquids(rawBytes,root,waterTypes)});
  if(readTextures){const tex=parseTextures(fs.readFileSync(path.join(input,name.replace(/\.adt$/i,"_tex0.adt"))),big);for(const c of root)c.layers=tex[c.sourceIndex];}
  for(const c of root)all.push(c);}
  const g=makeGrid(all);
  if(inspect){
  const ids=readTextures?[...new Set(all.flatMap(c=>c.layers.map(l=>l.id)))].sort((a,b)=>a-b):[];
- console.log(JSON.stringify({source:files,mapSize:[g.countX,g.countY],sourceMinHeight:g.minH,sourceMaxHeight:g.maxH,holesFilled:g.holes,textureFileDataIDs:ids},null,2));return;}
+ console.log(JSON.stringify({source:files,mapSize:[g.countX,g.countY],sourceMinHeight:g.minH,sourceMaxHeight:g.maxH,holesFilled:g.holes,textureFileDataIDs:ids,liquidSummary},null,2));return;}
  const output=path.resolve(out),source=path.resolve(template);
  if(output===source||output.startsWith(source+path.sep)||source.startsWith(output+path.sep)||fs.existsSync(output))throw Error("output must be a new directory outside template");
  const settings=fs.readFileSync(path.join(source,"Setting.txt"),"utf8"),size=settings.match(/^\s*MapSize\s+(\d+)\s+(\d+)/mi);
@@ -208,9 +280,11 @@ function main(){
  const dir=path.join(stage,sector(x,y));
  fs.writeFileSync(path.join(dir,"height.raw"),nativeHeight(g,x,y,scale));
  if(mapping)fs.writeFileSync(path.join(dir,"tile.raw"),nativeTiles(g,x,y,mapping));
- const area=path.join(dir,"AreaProperty.txt");if(fs.existsSync(area)){const s=fs.readFileSync(area,"utf8");fs.writeFileSync(area,s.replace(/^(\s*AreaName\s+).*$/mi,(_,prefix)=>prefix+JSON.stringify(path.basename(output))));}
+ const water=waterTypes.length?nativeWater(g,x,y,scale):null;
+ if(water){fs.writeFileSync(path.join(dir,"water.wtr"),water.data);fs.writeFileSync(path.join(dir,"attr.atr"),waterAttributes(fs.readFileSync(path.join(dir,"attr.atr")),water.cells));}
+ const area=path.join(dir,"AreaProperty.txt");if(fs.existsSync(area)){const s=fs.readFileSync(area,"utf8");fs.writeFileSync(area,s.replace(/^(\s*AreaName\s+).*$/mi,(_,prefix)=>prefix+JSON.stringify(path.basename(output))).replace(/^(\s*NumWater\s+)\d+/mi,(m,prefix)=>water?prefix+water.count:m));}
  }
- fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:g.minH,cmPerWowUnit:96,zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,limitations:["template water/attributes retained","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
+ fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:g.minH,cmPerWowUnit:96,zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,liquidSummary,waterTypes,limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
  if(fs.existsSync(output))throw Error("output already exists");
  fs.renameSync(stage,output);
  }catch(e){fs.rmSync(stage,{recursive:true,force:true});throw e;}
