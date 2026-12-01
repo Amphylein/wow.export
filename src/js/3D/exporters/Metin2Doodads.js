@@ -79,7 +79,7 @@ function appendDoodad(obj,parts,model,instance,index,materialFor){
  let cursor=0;
  for(let k=0;k<skin.subMeshes.length;k++){
   const count=skin.subMeshes[k].triangleCount;
-  obj.meshes.push({name:'Doodad_'+index+'_'+k,triangles:all.slice(cursor,cursor+count),vertexOffset:base,matName:materialFor(k)});
+  obj.meshes.push({name:'Doodad_'+index+'_'+k,triangles:all.slice(cursor,cursor+count),vertexOffset:base,matName:materialFor(k),metin2Fx:require('./Metin2FxMaterials').m2Material(m2,skin.textureUnits?.find(u=>u.skinSectionIndex===k))});
   cursor+=count;
  }
  for(const p of m2Collision(m2))parts.push({...p,name:'Doodad_'+index,vertices:transformedArray(p.vertices,t.point),instanceIndex:index});

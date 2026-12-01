@@ -84,25 +84,31 @@ struct Mesh {
 struct Material {
     std::string name,filename,diffuseName;
     int width=0,height=0;
+    struct FxData { granny_int32 version=1, mode=-1, flags=0; } fx;
     granny_texture texture{};
     granny_material material{};
     granny_material diffuse{};
     granny_material_map diffuseMap{};
 };
 using Materials=std::map<std::string,Material>;
+static granny_data_type_definition FxType[]={
+    {GrannyInt32Member,"M2FXVersion"},{GrannyInt32Member,"M2FXBlend"},{GrannyInt32Member,"M2FXFlags"},{GrannyEndMember}
+};
+static_assert(sizeof(Material::FxData)==12,"FX data layout");
 static Materials readMaterials(const fs::path& p) {
     Materials result; auto f=input(p); std::string line;
     while(std::getline(f,line)) {
         if(!line.empty()&&line.back()=='\r')line.pop_back();
-        std::array<std::string,4> a;
+        std::array<std::string,6> a;
         size_t start=0;
-        for(int i=0;i<3;i++){auto end=line.find('\t',start);require(end!=std::string::npos,"invalid material table");a[i]=line.substr(start,end-start);start=end+1;}
-        a[3]=line.substr(start);
-        require(!a[0].empty()&&a[3].find('\t')==std::string::npos,"invalid material record");
-        Material m; m.name=a[0];m.filename=a[1];m.width=std::stoi(a[2]);m.height=std::stoi(a[3]);
+        for(int i=0;i<5;i++){auto end=line.find('\t',start);require(end!=std::string::npos,"invalid material table");a[i]=line.substr(start,end-start);start=end+1;}
+        a[5]=line.substr(start);
+        require(!a[0].empty()&&a[5].find('\t')==std::string::npos,"invalid material record");
+        Material m; m.name=a[0];m.filename=a[1];m.width=std::stoi(a[2]);m.height=std::stoi(a[3]);m.fx.mode=std::stoi(a[4]);m.fx.flags=std::stoi(a[5]);
+        require(m.fx.mode>=-1&&m.fx.mode<=13&&m.fx.mode!=11&&m.fx.flags>=0&&m.fx.flags<=15,"invalid FX metadata");
         require(m.width>=0&&m.height>=0&&m.width<=16384&&m.height<=16384,"invalid texture dimensions");
         auto it=result.find(m.name);
-        if(it!=result.end())require(it->second.filename==m.filename&&it->second.width==m.width&&it->second.height==m.height,"conflicting material records");
+        if(it!=result.end())require(it->second.filename==m.filename&&it->second.width==m.width&&it->second.height==m.height&&it->second.fx.mode==m.fx.mode&&it->second.fx.flags==m.fx.flags,"conflicting material records");
         else result.emplace(m.name,std::move(m));
     }
     return result;
@@ -160,6 +166,7 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     }
     for(auto& [key,m]:materials){
         m.material.Name=m.name.c_str();
+        if(m.fx.mode>=0){m.material.ExtendedData.Type=FxType;m.material.ExtendedData.Object=&m.fx;}
         if(!m.filename.empty()){
             m.texture.FromFileName=m.filename.c_str();
             m.texture.TextureType=GrannyColorMapTextureType;
@@ -249,6 +256,12 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
         auto* mat=m->MaterialBindings[0].Material;
         require(mat->Name&&src.material==mat->Name,"native material name mismatch");
         auto& expected=materials.at(src.material);
+        if(expected.fx.mode>=0){
+            require(mat->ExtendedData.Type&&mat->ExtendedData.Object,"native FX metadata missing");
+            Material::FxData actual{};actual.version=0;
+            GrannyConvertSingleObject(mat->ExtendedData.Type,mat->ExtendedData.Object,FxType,&actual,nullptr);
+            require(actual.version==1&&actual.mode==expected.fx.mode&&actual.flags==expected.fx.flags,"native FX metadata mismatch");
+        }
         if(!expected.filename.empty()){
             auto* t=GrannyGetMaterialTextureByType(mat,GrannyDiffuseColorTexture);
             require(mat->MapCount==1&&mat->Maps&&mat->Maps[0].Usage&&mat->Maps[0].Material&&mat->Maps[0].Material->Texture,"native diffuse map missing");

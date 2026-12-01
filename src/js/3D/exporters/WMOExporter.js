@@ -510,6 +510,7 @@ class WMOExporter {
 
 				const matID = ((batch.flags & 2) === 2) ? batch.possibleBox2[2] : batch.materialID;
 				obj.addMesh(groupName + bI, indices, materialMap.get(matID));
+				if (metin2Profile) obj.meshes[obj.meshes.length-1].metin2Fx=require('./Metin2FxMaterials').wmoMaterial(wmo.materials[matID]);
 			}
 
 			indOfs += indCount;

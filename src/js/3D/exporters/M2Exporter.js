@@ -871,6 +871,7 @@ class M2Exporter {
 			}
 
 			obj.addMesh(GeosetMapper.getGeosetName(mI, mesh.submeshID), verts, matName);
+			if (metin2Profile) obj.meshes[obj.meshes.length-1].metin2Fx=require('./Metin2FxMaterials').m2Material(this.m2,texUnit);
 		}
 
 		// export equipment models if present

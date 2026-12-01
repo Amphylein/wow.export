@@ -11,6 +11,7 @@ const run = promisify(execFile);
 const { measureVertices } = require('./Metin2Measurements');
 const { previewHtml } = require('./Metin2Preview');
 const { prepareTextures, writeGr2 } = require('./Metin2NativeAdapters');
+const { bindMaterials } = require('./Metin2FxMaterials');
 
 function checkMesh(verts,indices,label) {
  if(!verts || !indices || verts.length%3 || indices.length%3) throw new Error(label+': missing or malformed triangle data');
@@ -165,6 +166,10 @@ function collisionObj(parts,t) {
 
 // Optional external codec; no private code or binary is distributed here.
 async function exportStatic(out, obj, parts, config, helper, metadata = {}, materials = null) {
+ const nativeFx=!!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim();
+ if(config.metin2WriteGr2===true&&nativeFx){
+  const fx=bindMaterials(obj,materials);obj=fx.obj;materials=fx.materials;metadata={...metadata,fxMaterials:fx.report};
+ }
  const selected = renderIndices(obj);
  const sourceMeasurement = measureVertices(obj.verts, selected, 'Y');
  const t = profileTransform(config, obj.verts, selected);
