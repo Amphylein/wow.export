@@ -130,7 +130,33 @@ function selftest(){
  const rle=[];for(let i=0;i<32;i++)rle.push(255,123);rle.push(160,123);const dec=readAlpha(Uint8Array.from(rle),0,rle.length,true,true);if(dec[4095]!==123)throw Error("RLE alpha");
  // Missing chunk must fail, rather than silently fabricate terrain.
  let rejected=false;try{makeGrid(all.slice(1));}catch(e){rejected=true;}if(!rejected)throw Error("missing chunk accepted");
- return "PASS: dimensions, shared border, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
+
+ // Binary fixtures exercise actual little-endian split ADT decoding.
+ const join=parts=>{const out=new Uint8Array(parts.reduce((n,p)=>n+p.length,0));let offset=0;for(const p of parts){out.set(p,offset);offset+=p.length;}return out;};
+ const block=(tag,data)=>{const head=new Uint8Array(8),v=new DataView(head.buffer);for(let i=0;i<4;i++)head[i]=tag.charCodeAt(3-i);v.setUint32(4,data.length,true);return join([head,data]);};
+ const version=new Uint8Array(4);new DataView(version.buffer).setUint32(0,18,true);
+ const roots=[block("MVER",version)],texs=[block("MVER",version)];
+ const mdid=new Uint8Array(8);const ids=new DataView(mdid.buffer);ids.setUint32(0,7,true);ids.setUint32(4,8,true);texs.push(block("MDID",mdid));
+ for(const c of all){
+ const header=new Uint8Array(128),hdr=new DataView(header.buffer);hdr.setFloat32(104,c.y,true);hdr.setFloat32(108,c.x,true);hdr.setFloat32(112,12,true);
+ const hv=new Uint8Array(580),hvView=new DataView(hv.buffer);for(let i=0;i<145;i++)hvView.setFloat32(i*4,c.h[i]-12,true);
+ roots.push(block("MCNK",join([header,block("MCVT",hv)])));
+ const layers=new Uint8Array(32),lv=new DataView(layers.buffer);lv.setUint32(16,1,true);
+ texs.push(block("MCNK",join([block("MCLY",layers),block("MCAL",c.layers[1].alpha)])));
+ }
+ const decoded=parseRoot(join(roots)),textureLayers=parseTextures(join(texs),true);
+ if(decoded.length!==256||decoded[1].h[0]!==8||textureLayers[8][1].id!==8||textureLayers[8][1].alpha[0]!==255)throw Error("binary fixture parsing");
+ for(let i=0;i<decoded.length;i++)decoded[i].layers=textureLayers[i];
+ const binaryGrid=makeGrid(decoded),binaryHeight=nativeHeight(binaryGrid,0,0,1);
+ if(!binaryHeight.every((v,i)=>v===new Uint8Array(a.buffer)[i]))throw Error("binary fixture height round trip");
+ const south=new DataView(nativeHeight(g,0,1,1).buffer);
+ for(let y=127;y<=129;y++)for(let x=-1;x<=129;x++)if(h(a,x,y)!==h(south,x,y-128))throw Error("vertical seam");
+ const doubleGrid=makeGrid(all.concat(all.map(c=>({...c,x:c.x-1600/3,h:c.h.map(h=>h+128)}))));
+ if(doubleGrid.countX!==4||doubleGrid.countY!==2)throw Error("multiple ADT dimensions");
+ const west=new DataView(nativeHeight(doubleGrid,1,0,1).buffer),east=new DataView(nativeHeight(doubleGrid,2,0,1).buffer);
+ for(let y=-1;y<=129;y++)for(let x=127;x<=129;x++)if(h(west,x,y)!==h(east,x-128,y))throw Error("ADT boundary seam");
+
+ return "PASS: binary ADT/tex0 parsing, map dimensions, horizontal/vertical/ADT seams, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
 }
 
 const fs=require("node:fs"),path=require("node:path");
