@@ -200,6 +200,7 @@ module.exports = {
 				<select v-model="$core.view.configEdit.metin2DDSFormat"><option value="BC3_UNORM">DXT5 / BC3 (alpha)</option><option value="B8G8R8A8_UNORM">Uncompressed BGRA8</option></select>
 				<input type="text" v-model="$core.view.configEdit.metin2TexconvPath" placeholder="Absolute texconv.exe path"/>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2WriteGr2"/><span>Write static GR2 (native Granny SDK preferred)</span></label>
+				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2PreserveFx"/><span>Preserve WoW material FX and supported UV animation (native GR2)</span></label>
 				<p>Native GR2 converter: absolute path to m2-gr2-converter.exe. Environment fallback: M2_GR2_CONVERTER. No Python or BlenderGranny needed when configured.</p>
 				<input type="text" v-model="$core.view.configEdit.metin2Gr2ConverterPath" placeholder="Absolute m2-gr2-converter.exe path"/>
 				<p>Experimental raw fallback only (leave unused for SDK exports):</p>

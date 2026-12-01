@@ -168,7 +168,7 @@ function collisionObj(parts,t) {
 // Optional external codec; no private code or binary is distributed here.
 async function exportStatic(out, obj, parts, config, helper, metadata = {}, materials = null) {
  const nativeFx=!!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim();
- if(config.metin2WriteGr2===true&&nativeFx){
+ if(config.metin2WriteGr2===true&&nativeFx&&config.metin2PreserveFx!==false){
   const fx=bindMaterials(obj,materials);obj=fx.obj;materials=fx.materials;metadata={...metadata,fxMaterials:fx.report};
  }
  const selected = renderIndices(obj);

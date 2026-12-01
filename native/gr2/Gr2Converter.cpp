@@ -254,6 +254,7 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     require(got->Models&&got->Models[0]&&got->Models[0]->Skeleton&&got->Models[0]->Skeleton->BoneCount==1&&got->Models[0]->MeshBindingCount==info.MeshCount,"native model binding mismatch");
     require(got->Models[0]->MeshBindings&&got->Meshes,"native mesh arrays missing");
     long long readTriangles=0;
+    size_t fxMeshCount=0,animatedUvMeshCount=0;
     for(size_t i=0;i<meshes.size();i++){
         auto* m=got->Meshes[i];auto& src=*meshes[i];
         require(m&&got->Models[0]->MeshBindings[i].Mesh==m&&m->PrimaryVertexData&&m->PrimaryTopology&&m->BoneBindingCount==1&&m->BoneBindings&&m->BoneBindings[0].BoneName&&std::string(m->BoneBindings[0].BoneName)==RootName,"native mesh binding mismatch");
@@ -262,6 +263,7 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
         require(mat->Name&&src.material==mat->Name,"native material name mismatch");
         auto& expected=materials.at(src.material);
         if(expected.fx.mode>=0){
+            ++fxMeshCount;if(!expected.uvAnimation.empty())++animatedUvMeshCount;
             require(mat->ExtendedData.Type&&mat->ExtendedData.Object,"native FX metadata missing");
             FxData actual{};actual.version=0;
             GrannyConvertSingleObject(mat->ExtendedData.Type,mat->ExtendedData.Object,FxType,&actual,nullptr);
@@ -290,7 +292,7 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     std::unique_ptr<granny_model_instance,decltype(&GrannyFreeModelInstance)> instance(GrannyInstantiateModel(got->Models[0]),GrannyFreeModelInstance);
     require(bool(instance),"native model instantiation failed");
     std::ofstream json(report,std::ios::binary);require(bool(json),"cannot write report");
-    json<<"{\"format\":\"static-sdk-gr2\",\"backend\":\"granny-sdk\",\"roundtripGeometry\":\"pass\",\"staticStructure\":\"pass\",\"nativeDecoder\":\"native-read-pass\",\"nativeModel\":\"pass\",\"clientCompatibility\":\"not-tested\",\"sourceTriangles\":"<<triangles<<",\"outputTriangles\":"<<readTriangles<<",\"modelCount\":1,\"skeletonCount\":1,\"meshCount\":"<<meshes.size()<<",\"materialCount\":"<<matRefs.size()<<",\"textureCount\":"<<texRefs.size()<<"}\n";
+    json<<"{\"format\":\"static-sdk-gr2\",\"backend\":\"granny-sdk\",\"roundtripGeometry\":\"pass\",\"staticStructure\":\"pass\",\"nativeDecoder\":\"native-read-pass\",\"nativeModel\":\"pass\",\"clientCompatibility\":\"not-tested\",\"sourceTriangles\":"<<triangles<<",\"outputTriangles\":"<<readTriangles<<",\"modelCount\":1,\"skeletonCount\":1,\"meshCount\":"<<meshes.size()<<",\"materialCount\":"<<matRefs.size()<<",\"textureCount\":"<<texRefs.size()<<",\"fxMeshCount\":"<<fxMeshCount<<",\"animatedUvMeshCount\":"<<animatedUvMeshCount<<"}\n";
     json.flush();require(bool(json),"cannot finish report");
     return triangles;
 }

@@ -481,8 +481,7 @@ aliases distinguish meshes that share textures but use different render states.
 Requires matching EterGrnLib updates on AC_work feature/advanced-3d-physics.
 Rebuild the native converter and wow.export together. Static geometry and collision
 remain unchanged. Unsupported blend modes or missing textures appear in the export
-report source.fxMaterials.warnings. This is not a dynamic particle, skeletal,
-billboard or UV-animation exporter. Test opaque+FX mixed assets in editor and client.
+report source.fxMaterials.warnings. This is not a dynamic particle, skeletal or billboard exporter. Test opaque+FX mixed assets in editor and client.
 
 Enable Copy DDS to the game texture folder automatically in settings. If Local DDS
 folder is blank, the absolute Game texture prefix is used as the real directory.
@@ -497,3 +496,8 @@ implementation. Only loaded step/linear source tracks, up to 512 keys per track,
 are accepted. Unsupported tracks are listed in the FX report. Client uses a
 shared clock for these ambient loops. No skeletal, particle, ribbon, per-instance
 animation selection, animated color/opacity or billboard support yet.
+
+Preserve WoW material FX and supported UV animation is enabled by default for
+native GR2; disable this setting to fall back to the original static material
+export while diagnosing compatibility. The native converter accepts the legacy
+4-column material table, the 6-column FX table and the 7-column UV table.
