@@ -135,7 +135,7 @@ def validate_static_structure(file, expected_meshes):
         return fixups[ref]
     def string(ref):
         start = at(ref,1)
-        end = data.find(b"\\x00", start, sections[ref[0]][1]+sections[ref[0]][3])
+        end = data.find(b"\x00", start, sections[ref[0]][1]+sections[ref[0]][3])
         if end < 0:
             fail("unterminated string")
         return data[start:end].decode("utf-8")
