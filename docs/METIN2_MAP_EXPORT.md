@@ -111,3 +111,41 @@ automatic DDS generation, or server/Jolt artifact generation. The original
 ADT origin and transformation are recorded in wow-import.json for later
 object import. The output retains template water/attributes, and derived
 minimap/shadow data must be refreshed. Real assets are not included.
+
+
+## M2a — automatic TextureSet and FileDataID mapping
+
+After exporting the RAW terrain, save its inspection JSON as UTF-8 (Windows
+PowerShell 5.1 Out-File defaults to UTF-16, so specify -Encoding utf8):
+
+~~~powershell
+node .\tools\metin2-map-convert.cjs --inspect --input "C:\WoWMap\raw" --wdt "C:\WoWMap\raw\MAPNAME.wdt" | Out-File -Encoding utf8 "C:\WoWMap\inspect.json"
+node .\tools\metin2-map-textures.cjs --self-test
+~~~
+
+Export the listed diffuse textures as DDS using the existing pipeline. Put
+only the relevant source DDS files into C:\WoWMap\dds. Filenames must be
+the source FileDataID (12345.dds) or end in _FileDataID
+(grass_12345.dds); retain the original descriptive name when possible.
+The generator validates legacy DXT1/3/5 headers and mip payload lengths,
+rejects missing/ambiguous IDs and creates one deterministic TextureSet.
+
+~~~powershell
+node .\tools\metin2-map-textures.cjs --inspect "C:\WoWMap\inspect.json" --dds "C:\WoWMap\dds" --prefix "d:/ymir work/terrain/wow" --name "wow_test" --out "C:\WoWMap\texture-bundle"
+~~~
+
+The bundle contains dds/, textureset/wow_test.txt, texture-map.json and
+texture-manifest.json. Copy the DDS files to the corresponding editor/client
+asset folder (game path d:/ymir work/terrain/wow) and wow_test.txt to the
+editor's normal textureset directory. Do not overwrite unrelated textures
+or an existing TextureSet. In the empty template's Setting.txt, select
+the generated TextureSet with the same path convention used by the editor,
+e.g. TextureSet textureset\wow_test.txt. Reopen the template to verify that
+the texture previews load; then close it and run the existing converter
+with --textures pointing to the generated texture-map.json.
+
+The default UV scale is 1 and can be overridden with --uv-scale.
+This is a provisional material tiling scale, not a reconstruction of WoW's
+per-layer UVs; tune it visually. Native editor load and real DDS acceptance
+are still pending. BLP extraction/DDS conversion and the final installation
+of the bundle are still manual. No client rebuild is required.
