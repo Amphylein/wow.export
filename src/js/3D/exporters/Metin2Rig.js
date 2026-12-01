@@ -19,6 +19,8 @@ function prepareTrack(track,index,width,defaultValue,duration,m2){
  const global=Number.isInteger(track?.globalSeq)&&track.globalSeq>=0&&track.globalSeq!==65535&&track.globalSeq!==-1;
  const slot=global?0:index;
  const times=Array.from(track?.timestamps?.[slot]||[]),values=Array.from(track?.values?.[slot]||[]);
+ const expectedTimes=track?.timestampOffsets?.[slot]?.count,expectedValues=track?.valueOffsets?.[slot]?.count;
+ if((expectedTimes!==undefined&&expectedTimes!==times.length)||(expectedValues!==undefined&&expectedValues!==values.length))throw Error('Unloaded source track offsets');
  if(!times.length&&!values.length)return {times:[],values:[],fallback:defaultValue};
  if(times.length!==values.length||times.length>65536)throw Error('Unloaded or invalid bone track');
  const normalized=values.map(v=>width===4?quaternion(v):vector(v,width));
@@ -37,6 +39,32 @@ function sample(track,time,quat=false){
  if(dot>.9995)return quaternion(a.map((x,i)=>x+(b[i]*sign-x)*f));
  const angle=Math.acos(dot),den=Math.sin(angle);
  return quaternion(a.map((x,i)=>(x*Math.sin((1-f)*angle)+b[i]*sign*Math.sin(f*angle))/den));
+}
+// Load only the original animation slots that can be bound to this hierarchy.
+// Avoid the loader's unbounded alias walk: aliases are resolved here first.
+function resolveSlot(m2,index){
+ const seen=new Set();
+ while(true){
+  if(!Number.isInteger(index)||index<0||index>=m2.animations.length||seen.has(index))throw Error('Invalid animation alias chain');
+  seen.add(index);const a=m2.animations[index];
+  if(!(a.flags&0x40))return index;
+  index=a.aliasNext;
+ }
+}
+async function loadRigAnimations(m2,cancel=()=>{}){
+ if(m2.skeletonFileID>0)return;
+ const visited=new Set(),failed=new Set();
+ for(let i=0;i<(m2.animations?.length||0);i++){
+  cancel();let index;
+  try{index=resolveSlot(m2,i);}catch{continue;}
+  if(visited.has(index))continue;visited.add(index);
+  if(m2.animations[index].flags&0x20)continue;
+  if(visited.size>MAX_CLIPS){failed.add(index);continue;}
+  try{if(!await m2.loadAnimsForIndex(index))failed.add(index);}catch{failed.add(index);}
+ }
+ // The upstream loader may cache a buffer even when patching a track failed.
+ // Track-level count checks below still reject truncated or unloaded slots.
+ m2.metin2RigFailedExternal=failed;
 }
 function makeRig(m2,indices,t){
  if(m2.skeletonFileID>0)throw Error('External SKEL hierarchy not supported by native rig exporter yet');
@@ -70,17 +98,26 @@ function makeRig(m2,indices,t){
   const a=m2.animations[ai],name='M2_'+a.id+'_'+a.variationIndex;
   try{
    if(clips.length>=MAX_CLIPS)throw Error('Clip limit');
-   if(a.flags&0x40)throw Error('Alias clip not yet supported');
-   if(!(a.flags&0x20)&&!m2.animFiles?.has(ai))throw Error('External ANIM not loaded');
+   const slot=resolveSlot(m2,ai),original=m2.animations[slot];
+   if(original.duration!==a.duration)throw Error('Alias duration differs from original clip');
+   if(!(original.flags&0x20)&&(!m2.animFiles?.has(slot)||m2.metin2RigFailedExternal?.has(slot)))throw Error('External ANIM not loaded');
    if(!Number.isInteger(a.duration)||a.duration<=0||a.duration>600000||!Number.isInteger(a.id)||!Number.isInteger(a.variationIndex))throw Error('Invalid clip metadata');
    if(clips.some(c=>c.name===name))throw Error('Duplicate clip name');
    let clipKeys=0;
    const tracks=bones.map((b,i)=>{
     const source=m2.bones[i];
-    const tr=prepareTrack(source.translation,ai,3,zero,a.duration,m2);
-    const ro=prepareTrack(source.rotation,ai,4,identity,a.duration,m2);
-    const sc=prepareTrack(source.scale,ai,3,one,a.duration,m2);
-    const times=[...new Set([0,a.duration,...tr.times,...ro.times,...sc.times])].sort((a,b)=>a-b);
+    const tr=prepareTrack(source.translation,slot,3,zero,a.duration,m2);
+    const ro=prepareTrack(source.rotation,slot,4,identity,a.duration,m2);
+    const sc=prepareTrack(source.scale,slot,3,one,a.duration,m2);
+    // Additional rotation samples bound the difference between WoW SLERP
+    // and the native piecewise-linear quaternion curve.
+    const extra=[];
+    for(let k=1;k<ro.times.length;k++){
+     const first=ro.times[k-1],last=ro.times[k];
+     const dot=Math.abs(ro.values[k-1].reduce((s,v,j)=>s+v*ro.values[k][j],0));
+     if(dot<.9995)for(let ms=first+33;ms<last;ms+=33){extra.push(ms);if(extra.length+keyCount+clipKeys>MAX_KEYS)throw Error('Animation sampling budget');}
+    }
+    const times=[...new Set([0,a.duration,...tr.times,...ro.times,...sc.times,...extra])].sort((a,b)=>a-b);
     clipKeys+=times.length;if(keyCount+clipKeys>MAX_KEYS)throw Error('Animation key budget');
     const rest=sub(b.pivot,b.parent?bones[b.parent-1].pivot:zero);
     let previous=null;
@@ -108,4 +145,4 @@ function makeRig(m2,indices,t){
  }
  return {text:lines.join('\n')+'\n',report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,vertexCount:weights.length,animationCount:clips.length,clips:clips.map(({name,duration})=>({name,duration})),skipped,keyCount,collision:'static-rest-pose'}};
 }
-module.exports={makeRig};
+module.exports={makeRig,resolveSlot,loadRigAnimations};

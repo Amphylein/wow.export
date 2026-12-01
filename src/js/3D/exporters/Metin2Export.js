@@ -172,9 +172,10 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  const sourceMeasurement = measureVertices(obj.verts, selected, 'Y');
  const t = profileTransform(config, obj.verts, selected);
  let rig=null;
+ if(config.metin2WriteRig===true&&metadata.type!=='M2')metadata={...metadata,warnings:[...(metadata.warnings||[]),'Native rig v1 supports standalone M2 only; WMO and its doodads stay static.']};
  if(config.metin2WriteRig===true&&metadata.type==='M2'){
   if(!config.metin2WriteGr2||!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim())throw Error('Native bone animation requires the native GR2 converter');
-  if(config.metin2Billboards||config.metin2Particles)throw Error('Native rig v1 cannot yet combine bone animation with embedded billboard/particle runtime; use a separate static export');
+  if((config.metin2Billboards&&obj.meshes.some(m=>m.metin2BillboardParts))||(config.metin2Particles&&metadata.sourceParticles?.records?.length))throw Error('Native rig v1 cannot yet combine bone animation with embedded billboard/particle runtime on this asset');
   rig=require('./Metin2Rig').makeRig(obj.metin2RigSource,selected,t);metadata={...metadata,rig:rig.report};
  }
  const originalMaterials=(materials||[]).slice();

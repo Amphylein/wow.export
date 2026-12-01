@@ -69,3 +69,16 @@ test('native SDK preserves particle payload with unbound DDS dependency and unch
   assert.equal(result.particlePayloadCount,1);assert.equal(result.sourceTriangles,1);assert.equal(result.outputTriangles,1);assert.equal(result.textureCount,2);assert.equal(result.fxMeshCount,0);
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('native SDK rig: original hierarchy, mixed skin weights, two animation clips and controlled sample',{skip:!process.env.M2_GR2_CONVERTER},async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'wow-metin2-rig-'));
+ try{
+  const input=path.join(dir,'fixture.obj'),output=path.join(dir,'fixture.gr2'),report=path.join(dir,'report.json');
+  await fs.writeFile(input,'v 0 0 0\nv 1 0 0\nv 0 0 1\nvn 0 -1 0\nvt 0 0\nvt 1 0\nvt 0 1\ng fixture\nusemtl stone\nf 1/1/1 2/2/1 3/3/1\n');
+  const {makeRig}=require('../src/js/3D/exporters/Metin2Rig');
+  const m2={bones:[{parentBone:-1,pivot:[0,0,0]},{parentBone:0,pivot:[0,0,1],translation:{interpolation:1,globalSeq:65535,timestamps:[[0,1000],[0,2000]],values:[[[0,0,0],[0,0,5]],[[0,0,5],[0,0,0]]]}}],boneWeights:[255,0,0,0,128,127,0,0,255,0,0,0],boneIndices:[0,0,0,0,0,1,0,0,1,0,0,0],animations:[{id:0,variationIndex:0,duration:1000,flags:0x20},{id:1,variationIndex:0,duration:2000,flags:0x20}]};
+  const rig=makeRig(m2,[0,1,2],{scale:1,point:(...v)=>v,normal:(...v)=>v});
+  const result=await require('../src/js/3D/exporters/Metin2NativeAdapters').writeGr2(input,output,report,[{name:'stone',gr2Texture:'d:/ymir work/assets/stone.dds',textureSize:[4,4]}],dir,{metin2Gr2ConverterPath:process.env.M2_GR2_CONVERTER},()=>{},[],['stone'],rig);
+  assert.equal(result.boneCount,3);assert.equal(result.animationCount,2);assert.equal(result.weightedMeshCount,1);assert.equal(result.animationReadback,'pass');assert.equal(result.outputTriangles,1);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});

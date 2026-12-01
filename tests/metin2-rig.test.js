@@ -1,6 +1,6 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
-const {makeRig}=require('../src/js/3D/exporters/Metin2Rig');
+const {makeRig,resolveSlot,loadRigAnimations}=require('../src/js/3D/exporters/Metin2Rig');
 const track=(values,timestamps=[0,1000])=>({interpolation:1,globalSeq:65535,timestamps:[timestamps],values:[values]});
 function fixture(){return {bones:[{parentBone:-1,pivot:[0,0,0]},{parentBone:0,pivot:[1,2,3],translation:track([[0,0,0],[0,2,0]]),rotation:track([[0,0,0,1],[0,0,1,0]])}],boneWeights:[255,0,0,0,128,127,0,0,255,0,0,0],boneIndices:[0,0,0,0,0,1,0,0,1,0,0,0],animations:[{id:0,variationIndex:0,duration:1000,flags:0x20}]};}
 const t={scale:90,point:(x,y,z)=>[x*90-10,-z*90-20,y*90-30],normal:(x,y,z)=>[x,-z,y]};
@@ -19,4 +19,22 @@ test('unsupported clips reported instead of silently converted',()=>{
  const m=fixture();m.animations.push({id:1,variationIndex:0,duration:1000,flags:0});
  const r=makeRig(m,[0,1,2],t);assert.equal(r.report.skipped[0].name,'M2_1_0');
  m.animations[0].flags=0;assert.throws(()=>makeRig(m,[0,1,2],t),/No supported/);
+});
+
+test('valid aliases use source slots and cycles are rejected',()=>{
+ const m=fixture();m.animations.push({id:1,variationIndex:0,duration:1000,flags:0x40,aliasNext:0});
+ assert.equal(resolveSlot(m,1),0);assert.equal(makeRig(m,[0,1,2],t).report.animationCount,2);
+ m.animations[1].aliasNext=1;assert.throws(()=>resolveSlot(m,1),/alias chain/);
+ assert.equal(makeRig(m,[0,1,2],t).report.animationCount,1);
+});
+test('loaded external slots require the actual source counts',()=>{
+ const m=fixture();m.animations[0].flags=0;m.animFiles=new Map([[0,{}]]);
+ const tr=m.bones[1].translation;tr.timestampOffsets=[{count:2}];tr.valueOffsets=[{count:2}];
+ assert.equal(makeRig(m,[0,1,2],t).report.animationCount,1);
+ tr.values[0]=[];assert.throws(()=>makeRig(m,[0,1,2],t),/Unloaded source track offsets/);
+});
+test('external loader called once per original slot, reports failure',async()=>{
+ const m=fixture();m.animations[0].flags=0;m.animations.push({id:1,variationIndex:0,duration:1000,flags:0x40,aliasNext:0});
+ const calls=[];m.loadAnimsForIndex=async i=>{calls.push(i);return false;};
+ await loadRigAnimations(m);assert.deepEqual(calls,[0]);assert.equal(m.metin2RigFailedExternal.has(0),true);
 });

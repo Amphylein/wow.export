@@ -600,9 +600,15 @@ Standalone M2 export can opt into native Granny bone/vertex-weight and clip
 export. Uses the exact compacted OBJ vertex order and source parent hierarchy,
 with an identity root and stable bone names. Inline linear translation, rotation
 and scale tracks are converted to profile coordinates; constant tracks also
-supported. Animated global loops, step/spline tracks, external SKEL, alias clips
+supported. Animated global loops, step/spline tracks, external SKEL
 and skinned billboard hierarchies are explicitly rejected or listed as skipped.
 Do not enable billboard/particle export together with rig v1. WMO remains static.
 Collision remains the original static rest-pose collision; do not use it as
 moving collision. Native rig playback in world instances requires follow-up
 integration. The temporary rig interchange is not a game dependency.
+
+External ANIM loading now reuses the bounded source-slot resolver and existing
+M2 loader, verifies original offset counts, and supports aliases with matching
+durations. Invalid aliases and missing or incomplete external tracks are reported.
+Rotation intervals include extra samples at 33 ms to approximate source SLERP.
+Native SDK integration fixture exercises mixed weights and two clips.
