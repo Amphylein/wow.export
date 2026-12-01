@@ -82,10 +82,10 @@ struct Mesh {
     granny_mesh mesh{};
 };
 #pragma pack(push,4)
-struct FxData { granny_int32 version=1, mode=-1, flags=0; const char* uv=nullptr; const char* color=nullptr; };
+struct FxData { granny_int32 version=1, mode=-1, flags=0; const char* uv=nullptr; const char* color=nullptr; const char* billboard=nullptr; };
 #pragma pack(pop)
 struct Material {
-    std::string name,filename,diffuseName,uvAnimation,colorAnimation;
+    std::string name,filename,diffuseName,uvAnimation,colorAnimation,billboardFrame;
     int width=0,height=0;
     FxData fx;
     granny_texture texture{};
@@ -95,9 +95,9 @@ struct Material {
 };
 using Materials=std::map<std::string,Material>;
 static granny_data_type_definition FxType[]={
-    {GrannyInt32Member,"M2FXVersion"},{GrannyInt32Member,"M2FXBlend"},{GrannyInt32Member,"M2FXFlags"},{GrannyStringMember,"M2FXUV"},{GrannyStringMember,"M2FXColor"},{GrannyEndMember}
+    {GrannyInt32Member,"M2FXVersion"},{GrannyInt32Member,"M2FXBlend"},{GrannyInt32Member,"M2FXFlags"},{GrannyStringMember,"M2FXUV"},{GrannyStringMember,"M2FXColor"},{GrannyStringMember,"M2FXBillboard"},{GrannyEndMember}
 };
-static_assert(sizeof(FxData)==12+2*sizeof(const char*),"FX data layout");
+static_assert(sizeof(FxData)==12+3*sizeof(const char*),"FX data layout");
 static Materials readMaterials(const fs::path& p) {
     Materials result; auto f=input(p); std::string line;
     while(std::getline(f,line)) {
@@ -105,17 +105,27 @@ static Materials readMaterials(const fs::path& p) {
         std::vector<std::string> a;
         size_t start=0;
         for(;;){auto end=line.find('\t',start);a.push_back(line.substr(start,end==std::string::npos?end:end-start));if(end==std::string::npos)break;start=end+1;}
-        require((a.size()==4||a.size()==6||a.size()==7||a.size()==8)&&!a[0].empty(),"invalid material record");
+        require((a.size()==4||a.size()==6||a.size()==7||a.size()==8||a.size()==9)&&!a[0].empty(),"invalid material record");
         if(a.size()==4){a.push_back("-1");a.push_back("0");}
         if(a.size()==6)a.push_back("");
         if(a.size()==7)a.push_back("");
-        Material m; m.name=a[0];m.filename=a[1];m.width=std::stoi(a[2]);m.height=std::stoi(a[3]);m.fx.mode=std::stoi(a[4]);m.fx.flags=std::stoi(a[5]);m.uvAnimation=a[6];m.colorAnimation=a[7];
+        if(a.size()==8)a.push_back("");
+        Material m; m.name=a[0];m.filename=a[1];m.width=std::stoi(a[2]);m.height=std::stoi(a[3]);m.fx.mode=std::stoi(a[4]);m.fx.flags=std::stoi(a[5]);m.uvAnimation=a[6];m.colorAnimation=a[7];m.billboardFrame=a[8];
+        require(m.billboardFrame.size()<=512,"FX billboard frame too large");
+        if(!m.billboardFrame.empty()){
+            std::istringstream frame(m.billboardFrame);frame.imbue(std::locale::classic());
+            int version=0;require(bool(frame>>version)&&version==1,"invalid billboard version");
+            float v[9];for(float& x:v)x=number(frame);
+            std::string extra;require(!(frame>>extra),"invalid billboard frame");
+            const double rr=std::hypot(v[3],v[4],v[5]),uu=std::hypot(v[6],v[7],v[8]);
+            require(std::abs(rr-1)<.01&&std::abs(uu-1)<.01&&std::abs(v[3]*v[6]+v[4]*v[7]+v[5]*v[8])<.01,"invalid billboard basis");
+        }
         require(m.colorAnimation.size()<=131072,"FX color track too large");
         require(m.uvAnimation.size()<=131072,"FX UV track too large");
         require(m.fx.mode>=-1&&m.fx.mode<=13&&m.fx.mode!=11&&m.fx.flags>=0&&m.fx.flags<=15,"invalid FX metadata");
         require(m.width>=0&&m.height>=0&&m.width<=16384&&m.height<=16384,"invalid texture dimensions");
         auto it=result.find(m.name);
-        if(it!=result.end())require(it->second.filename==m.filename&&it->second.width==m.width&&it->second.height==m.height&&it->second.fx.mode==m.fx.mode&&it->second.fx.flags==m.fx.flags&&it->second.uvAnimation==m.uvAnimation&&it->second.colorAnimation==m.colorAnimation,"conflicting material records");
+        if(it!=result.end())require(it->second.filename==m.filename&&it->second.width==m.width&&it->second.height==m.height&&it->second.fx.mode==m.fx.mode&&it->second.fx.flags==m.fx.flags&&it->second.uvAnimation==m.uvAnimation&&it->second.colorAnimation==m.colorAnimation&&it->second.billboardFrame==m.billboardFrame,"conflicting material records");
         else result.emplace(m.name,std::move(m));
     }
     return result;
@@ -173,7 +183,7 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     }
     for(auto& [key,m]:materials){
         m.material.Name=m.name.c_str();
-        if(m.fx.mode>=0){m.fx.uv=m.uvAnimation.empty()?nullptr:m.uvAnimation.c_str();m.fx.color=m.colorAnimation.empty()?nullptr:m.colorAnimation.c_str();m.material.ExtendedData.Type=FxType;m.material.ExtendedData.Object=&m.fx;}
+        if(m.fx.mode>=0){m.fx.uv=m.uvAnimation.empty()?nullptr:m.uvAnimation.c_str();m.fx.color=m.colorAnimation.empty()?nullptr:m.colorAnimation.c_str();m.fx.billboard=m.billboardFrame.empty()?nullptr:m.billboardFrame.c_str();m.material.ExtendedData.Type=FxType;m.material.ExtendedData.Object=&m.fx;}
         if(!m.filename.empty()){
             m.texture.FromFileName=m.filename.c_str();
             m.texture.TextureType=GrannyColorMapTextureType;
@@ -256,7 +266,7 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     require(got->Models&&got->Models[0]&&got->Models[0]->Skeleton&&got->Models[0]->Skeleton->BoneCount==1&&got->Models[0]->MeshBindingCount==info.MeshCount,"native model binding mismatch");
     require(got->Models[0]->MeshBindings&&got->Meshes,"native mesh arrays missing");
     long long readTriangles=0;
-    size_t fxMeshCount=0,animatedUvMeshCount=0,animatedColorMeshCount=0;
+    size_t fxMeshCount=0,animatedUvMeshCount=0,animatedColorMeshCount=0,billboardMeshCount=0;
     for(size_t i=0;i<meshes.size();i++){
         auto* m=got->Meshes[i];auto& src=*meshes[i];
         require(m&&got->Models[0]->MeshBindings[i].Mesh==m&&m->PrimaryVertexData&&m->PrimaryTopology&&m->BoneBindingCount==1&&m->BoneBindings&&m->BoneBindings[0].BoneName&&std::string(m->BoneBindings[0].BoneName)==RootName,"native mesh binding mismatch");
@@ -265,11 +275,11 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
         require(mat->Name&&src.material==mat->Name,"native material name mismatch");
         auto& expected=materials.at(src.material);
         if(expected.fx.mode>=0){
-            ++fxMeshCount;if(!expected.uvAnimation.empty())++animatedUvMeshCount;if(!expected.colorAnimation.empty())++animatedColorMeshCount;
+            ++fxMeshCount;if(!expected.uvAnimation.empty())++animatedUvMeshCount;if(!expected.colorAnimation.empty())++animatedColorMeshCount;if(!expected.billboardFrame.empty())++billboardMeshCount;
             require(mat->ExtendedData.Type&&mat->ExtendedData.Object,"native FX metadata missing");
             FxData actual{};actual.version=0;
             GrannyConvertSingleObject(mat->ExtendedData.Type,mat->ExtendedData.Object,FxType,&actual,nullptr);
-            require(actual.version==1&&actual.mode==expected.fx.mode&&actual.flags==expected.fx.flags&&expected.uvAnimation==(actual.uv?actual.uv:"")&&expected.colorAnimation==(actual.color?actual.color:""),"native FX metadata mismatch");
+            require(actual.version==1&&actual.mode==expected.fx.mode&&actual.flags==expected.fx.flags&&expected.uvAnimation==(actual.uv?actual.uv:"")&&expected.colorAnimation==(actual.color?actual.color:"")&&expected.billboardFrame==(actual.billboard?actual.billboard:""),"native FX metadata mismatch");
         }
         if(!expected.filename.empty()){
             auto* t=GrannyGetMaterialTextureByType(mat,GrannyDiffuseColorTexture);
@@ -294,7 +304,7 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     std::unique_ptr<granny_model_instance,decltype(&GrannyFreeModelInstance)> instance(GrannyInstantiateModel(got->Models[0]),GrannyFreeModelInstance);
     require(bool(instance),"native model instantiation failed");
     std::ofstream json(report,std::ios::binary);require(bool(json),"cannot write report");
-    json<<"{\"format\":\"static-sdk-gr2\",\"backend\":\"granny-sdk\",\"roundtripGeometry\":\"pass\",\"staticStructure\":\"pass\",\"nativeDecoder\":\"native-read-pass\",\"nativeModel\":\"pass\",\"clientCompatibility\":\"not-tested\",\"sourceTriangles\":"<<triangles<<",\"outputTriangles\":"<<readTriangles<<",\"modelCount\":1,\"skeletonCount\":1,\"meshCount\":"<<meshes.size()<<",\"materialCount\":"<<matRefs.size()<<",\"textureCount\":"<<texRefs.size()<<",\"fxMeshCount\":"<<fxMeshCount<<",\"animatedUvMeshCount\":"<<animatedUvMeshCount<<",\"animatedColorMeshCount\":"<<animatedColorMeshCount<<"}\n";
+    json<<"{\"format\":\"static-sdk-gr2\",\"backend\":\"granny-sdk\",\"roundtripGeometry\":\"pass\",\"staticStructure\":\"pass\",\"nativeDecoder\":\"native-read-pass\",\"nativeModel\":\"pass\",\"clientCompatibility\":\"not-tested\",\"sourceTriangles\":"<<triangles<<",\"outputTriangles\":"<<readTriangles<<",\"modelCount\":1,\"skeletonCount\":1,\"meshCount\":"<<meshes.size()<<",\"materialCount\":"<<matRefs.size()<<",\"textureCount\":"<<texRefs.size()<<",\"fxMeshCount\":"<<fxMeshCount<<",\"animatedUvMeshCount\":"<<animatedUvMeshCount<<",\"animatedColorMeshCount\":"<<animatedColorMeshCount<<",\"billboardMeshCount\":"<<billboardMeshCount<<"}\n";
     json.flush();require(bool(json),"cannot finish report");
     return triangles;
 }

@@ -871,7 +871,11 @@ class M2Exporter {
 			}
 
 			obj.addMesh(GeosetMapper.getGeosetName(mI, mesh.submeshID), verts, matName);
-			if (metin2Profile) obj.meshes[obj.meshes.length-1].metin2Fx=require('./Metin2FxMaterials').m2Material(this.m2,texUnit);
+			if (metin2Profile) {
+				const last=obj.meshes[obj.meshes.length-1];
+				last.metin2Fx=require('./Metin2FxMaterials').m2Material(this.m2,texUnit);
+				obj.meshes[obj.meshes.length-1]=require('./Metin2FxBillboard').tagBillboards(this.m2,last);
+			}
 		}
 
 		// export equipment models if present

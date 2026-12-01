@@ -527,3 +527,14 @@ billboards, animation count and the original ribbon/particle header counts.
 Unknown or invalid counts are reported as null. These header-only records are
 not emitter simulation, billboard transforms or skeletal animation export.
 Use them to identify which real assets exercise the next runtime features.
+
+## Embedded rigid spherical billboards (experimental)
+
+Enable Preserve WoW material FX and Experimental: render rigid WoW spherical
+billboards. Transparent M2 triangles rigidly weighted to a single original
+spherical billboard bone are isolated per bone; UV-derived planar frames and
+original bone pivots are transformed through WMO doodad and profile coordinates.
+The runtime uses the current camera axes and preserves world placement and uniform
+scale. Rest-pose only; cylindrical/mixed-weight/nonplanar or ambiguous frames
+remain static. No particles or bone-animation playback yet. Collision is unchanged.
+The native report includes billboardMeshCount; rebuild converter and EterGrnLib.

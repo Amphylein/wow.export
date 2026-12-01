@@ -203,6 +203,7 @@ module.exports = {
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2PreserveFx"/><span>Preserve WoW material FX (native GR2)</span></label>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2AnimateUV"/><span>Experimental: animate WoW UV tracks (off for material diagnosis)</span></label>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2AnimateColor"/><span>Experimental: animate WoW color, opacity and texture weight</span></label>
+				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2Billboards"/><span>Experimental: render rigid WoW spherical billboards</span></label>
 				<p>Native GR2 converter: absolute path to m2-gr2-converter.exe. Environment fallback: M2_GR2_CONVERTER. No Python or BlenderGranny needed when configured.</p>
 				<input type="text" v-model="$core.view.configEdit.metin2Gr2ConverterPath" placeholder="Absolute m2-gr2-converter.exe path"/>
 				<p>Experimental raw fallback only (leave unused for SDK exports):</p>
