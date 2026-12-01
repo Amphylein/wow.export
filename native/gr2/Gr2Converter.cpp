@@ -1,0 +1,262 @@
+// Static Metin2 OBJ exporter using a locally installed, licensed Granny SDK.
+// No SDK headers or binaries are distributed with this project.
+#define NOMINMAX
+#include <granny/granny.h>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <limits>
+#include <locale>
+#include <map>
+#include <memory>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+using V3 = std::array<float,3>;
+using V2 = std::array<float,2>;
+using Key = std::array<float,8>;
+constexpr char RootName[] = "Metin2Root";
+
+static void require(bool ok, const char* message) {
+    if (!ok) throw std::runtime_error(message);
+}
+static granny_int32 count(size_t n) {
+    require(n <= size_t(std::numeric_limits<granny_int32>::max()),"count exceeds Granny limit");
+    return static_cast<granny_int32>(n);
+}
+template<class T> static T* data(std::vector<T>& v) { return v.empty()?nullptr:v.data(); }
+static std::string trim(std::string s) {
+    const auto a=s.find_first_not_of(" \t\r\n");
+    return a==std::string::npos?"":s.substr(a,s.find_last_not_of(" \t\r\n")-a+1);
+}
+static std::ifstream input(const fs::path& p) {
+    std::ifstream f(p,std::ios::binary);
+    require(bool(f),"cannot open input file"); return f;
+}
+static float number(std::istream& s) {
+    float x=0; require(bool(s>>x)&&std::isfinite(x),"invalid OBJ numeric value"); return x;
+}
+template<size_t N> static std::array<float,N> vec(std::istream& s) {
+    std::array<float,N> a{}; for(auto& x:a)x=number(s);
+    std::string extra; require(!(s>>extra),"unexpected OBJ vector component"); return a;
+}
+static size_t index(const std::string& s,size_t n) {
+    require(!s.empty()&&s.find_first_not_of("0123456789")==std::string::npos,"expected positive OBJ index");
+    auto i=std::stoull(s); require(i>0&&i<=n,"OBJ index out of bounds"); return size_t(i-1);
+}
+struct Corner { size_t p; size_t t=SIZE_MAX,n=SIZE_MAX; };
+static Corner corner(const std::string& s,size_t p,size_t t,size_t n) {
+    auto a=s.find('/'),b=a==std::string::npos?a:s.find('/',a+1);
+    Corner c{index(s.substr(0,a),p)};
+    if(a!=std::string::npos){
+        auto v=s.substr(a+1,b==std::string::npos?b:b-a-1);
+        if(!v.empty())c.t=index(v,t);
+        if(b!=std::string::npos&&!s.substr(b+1).empty())c.n=index(s.substr(b+1),n);
+    }
+    return c;
+}
+static V3 faceNormal(const V3& a,const V3& b,const V3& c) {
+    double x=b[0]-double(a[0]),y=b[1]-double(a[1]),z=b[2]-double(a[2]);
+    double u=c[0]-double(a[0]),v=c[1]-double(a[1]),w=c[2]-double(a[2]);
+    double nx=y*w-z*v,ny=z*u-x*w,nz=x*v-y*u,l=std::hypot(nx,ny,nz);
+    require(std::isfinite(l)&&l>1e-12,"degenerate triangle without normals");
+    return {float(nx/l),float(ny/l),float(nz/l)};
+}
+struct Mesh {
+    std::string name,material;
+    std::vector<granny_pnt332_vertex> vertices;
+    std::vector<granny_uint16> indices;
+    std::map<Key,granny_uint16> lookup;
+    granny_vertex_data vd{};
+    granny_tri_topology topology{};
+    granny_tri_material_group group{};
+    granny_material_binding materialBinding{};
+    granny_bone_binding boneBinding{};
+    granny_mesh mesh{};
+};
+struct Material {
+    std::string name,filename;
+    int width=0,height=0;
+    granny_texture texture{};
+    granny_material material{};
+};
+using Materials=std::map<std::string,Material>;
+static Materials readMaterials(const fs::path& p) {
+    Materials result; auto f=input(p); std::string line;
+    while(std::getline(f,line)) {
+        if(!line.empty()&&line.back()=='\r')line.pop_back();
+        std::array<std::string,4> a;
+        size_t start=0;
+        for(int i=0;i<3;i++){auto end=line.find('\t',start);require(end!=std::string::npos,"invalid material table");a[i]=line.substr(start,end-start);start=end+1;}
+        a[3]=line.substr(start);
+        require(!a[0].empty()&&a[3].find('\t')==std::string::npos,"invalid material record");
+        Material m; m.name=a[0];m.filename=a[1];m.width=std::stoi(a[2]);m.height=std::stoi(a[3]);
+        require(m.width>=0&&m.height>=0&&m.width<=16384&&m.height<=16384,"invalid texture dimensions");
+        auto it=result.find(m.name);
+        if(it!=result.end())require(it->second.filename==m.filename&&it->second.width==m.width&&it->second.height==m.height,"conflicting material records");
+        else result.emplace(m.name,std::move(m));
+    }
+    return result;
+}
+static std::vector<std::unique_ptr<Mesh>> readObj(const fs::path& p) {
+    auto f=input(p); std::vector<V3> positions,normals; std::vector<V2> uv;
+    std::vector<std::unique_ptr<Mesh>> meshes;
+    std::map<std::pair<std::string,std::string>,Mesh*> current;
+    std::string group="Mesh",material="default",line;
+    while(std::getline(f,line)){
+        auto comment=line.find('#'); if(comment!=std::string::npos)line.resize(comment);
+        std::istringstream s(line);s.imbue(std::locale::classic());std::string op;
+        if(!(s>>op))continue;
+        if(op=="v")positions.push_back(vec<3>(s));
+        else if(op=="vn")normals.push_back(vec<3>(s));
+        else if(op=="vt")uv.push_back(vec<2>(s));
+        else if(op=="g"||op=="usemtl"){
+            std::string rest;std::getline(s,rest);rest=trim(rest);require(!rest.empty(),"empty OBJ group/material");
+            if(op=="g"){group=rest;material="default";}else material=rest;
+        }else if(op=="f"){
+            std::array<Corner,3> c{};std::string token;
+            for(auto& item:c){require(bool(s>>token),"expected triangular OBJ");item=corner(token,positions.size(),uv.size(),normals.size());}
+            require(!(s>>token),"expected triangular OBJ");
+            V3 fallback{};
+            if(std::any_of(c.begin(),c.end(),[](auto x){return x.n==SIZE_MAX;}))fallback=faceNormal(positions[c[0].p],positions[c[1].p],positions[c[2].p]);
+            auto key=std::make_pair(group,material); auto*& m=current[key];
+            // Conservative split: the Metin2 render path uses 16-bit indices.
+            if(!m||m->vertices.size()>65532){
+                auto next=std::make_unique<Mesh>();next->name="mesh_"+std::to_string(meshes.size())+"_"+group.substr(0,40);next->material=material;m=next.get();meshes.push_back(std::move(next));
+            }
+            for(const auto& item:c){
+                auto p=positions[item.p],n=item.n==SIZE_MAX?fallback:normals[item.n];
+                auto t=item.t==SIZE_MAX?V2{0,0}:V2{uv[item.t][0],1.0f-uv[item.t][1]};
+                require(std::isfinite(t[1]),"invalid UV");
+                Key k{p[0],p[1],p[2],n[0],n[1],n[2],t[0],t[1]};
+                auto [it,inserted]=m->lookup.emplace(k,static_cast<granny_uint16>(m->vertices.size()));
+                if(inserted){granny_pnt332_vertex v{};std::copy(p.begin(),p.end(),v.Position);std::copy(n.begin(),n.end(),v.Normal);std::copy(t.begin(),t.end(),v.UV);m->vertices.push_back(v);}
+                m->indices.push_back(it->second);
+            }
+        }
+    }
+    require(!meshes.empty(),"no render triangles");
+    return meshes;
+}
+static long long build(const fs::path& obj,const fs::path& table,const fs::path& out,const fs::path& report) {
+    require(!fs::exists(out)&&!fs::exists(report),"refusing to overwrite GR2 or report");
+    require(GrannyVersionsMatch,"SDK/DLL version mismatch");
+    require(GrannyGetTotalObjectSize(GrannyPNT332VertexType)==sizeof(granny_pnt332_vertex),"SDK vertex layout mismatch");
+    auto meshes=readObj(obj);auto materials=readMaterials(table);
+    std::vector<granny_texture*> texRefs;std::vector<granny_material*> matRefs;
+    std::vector<granny_mesh*> meshRefs;std::vector<granny_vertex_data*> vdRefs;
+    std::vector<granny_tri_topology*> topoRefs;std::vector<granny_model_mesh_binding> bindings;
+    for(auto& m:meshes){
+        auto [it,inserted]=materials.try_emplace(m->material);if(inserted)it->second.name=m->material;
+    }
+    for(auto& [key,m]:materials){
+        m.material.Name=m.name.c_str();
+        if(!m.filename.empty()){
+            m.texture.FromFileName=m.filename.c_str();
+            m.texture.TextureType=GrannyColorMapTextureType;
+            m.texture.Encoding=GrannyUserTextureEncoding;
+            m.texture.Width=m.width;m.texture.Height=m.height;
+            m.material.Texture=&m.texture;texRefs.push_back(&m.texture);
+        }
+        matRefs.push_back(&m.material);
+    }
+    granny_bone root{};root.Name=RootName;root.ParentIndex=GrannyNoParentBone;
+    GrannyMakeIdentity(&root.LocalTransform);
+    for(int i=0;i<4;i++)root.InverseWorld4x4[i][i]=1;
+    granny_skeleton skeleton{};skeleton.Name=RootName;skeleton.BoneCount=1;skeleton.Bones=&root;skeleton.LODType=GrannyNoSkeletonLOD;
+    long long triangles=0;
+    for(auto& ptr:meshes){
+        auto& m=*ptr;
+        m.vd.VertexType=GrannyPNT332VertexType;m.vd.VertexCount=count(m.vertices.size());
+        m.vd.Vertices=reinterpret_cast<granny_uint8*>(m.vertices.data());
+        m.group.MaterialIndex=0;m.group.TriCount=count(m.indices.size()/3);
+        m.topology.GroupCount=1;m.topology.Groups=&m.group;
+        m.topology.Index16Count=count(m.indices.size());m.topology.Indices16=m.indices.data();
+        m.materialBinding.Material=&materials.at(m.material).material;
+        m.boneBinding.BoneName=RootName;
+        for(int i=0;i<3;i++){m.boneBinding.OBBMin[i]=m.boneBinding.OBBMax[i]=m.vertices.front().Position[i];}
+        for(const auto& v:m.vertices)for(int i=0;i<3;i++){m.boneBinding.OBBMin[i]=std::min(m.boneBinding.OBBMin[i],v.Position[i]);m.boneBinding.OBBMax[i]=std::max(m.boneBinding.OBBMax[i],v.Position[i]);}
+        m.mesh.Name=m.name.c_str();m.mesh.PrimaryVertexData=&m.vd;m.mesh.PrimaryTopology=&m.topology;
+        m.mesh.MaterialBindingCount=1;m.mesh.MaterialBindings=&m.materialBinding;
+        m.mesh.BoneBindingCount=1;m.mesh.BoneBindings=&m.boneBinding;
+        meshRefs.push_back(&m.mesh);vdRefs.push_back(&m.vd);topoRefs.push_back(&m.topology);
+        bindings.push_back({&m.mesh});triangles+=m.group.TriCount;
+    }
+    auto name=obj.stem().u8string(); std::string modelName(name.begin(),name.end());
+    granny_model model{};model.Name=modelName.c_str();model.Skeleton=&skeleton;GrannyMakeIdentity(&model.InitialPlacement);
+    model.MeshBindingCount=count(bindings.size());model.MeshBindings=data(bindings);
+    granny_skeleton* skeletonRef=&skeleton;granny_model* modelRef=&model;
+    granny_art_tool_info art{};art.FromArtToolName="wow.export Metin2";art.ArtToolPointerSize=64;art.UnitsPerMeter=100;
+    art.RightVector[0]=1;art.UpVector[2]=1;art.BackVector[1]=-1;
+    granny_exporter_info exporter{};char exporterName[]="Metin2 native GR2";exporter.ExporterName=exporterName;exporter.ExporterMajorRevision=1;
+    granny_file_info info{};info.ArtToolInfo=&art;info.ExporterInfo=&exporter;info.FromFileName=modelName.c_str();
+    info.TextureCount=count(texRefs.size());info.Textures=data(texRefs);
+    info.MaterialCount=count(matRefs.size());info.Materials=data(matRefs);
+    info.SkeletonCount=1;info.Skeletons=&skeletonRef;
+    info.VertexDataCount=count(vdRefs.size());info.VertexDatas=data(vdRefs);
+    info.TriTopologyCount=count(topoRefs.size());info.TriTopologies=data(topoRefs);
+    info.MeshCount=count(meshRefs.size());info.Meshes=data(meshRefs);info.ModelCount=1;info.Models=&modelRef;
+    auto* writer=GrannyBeginFileDataTreeWriting(GrannyFileInfoType,&info,GrannyStandardMainSection,GrannyStandardMainSection);
+    require(writer!=nullptr,"GrannyBeginFileDataTreeWriting failed");
+    for(auto& m:meshes){
+        GrannySetFileSectionForObject(writer,m->vertices.data(),GrannyStandardRigidVertexSection);
+        GrannySetFileSectionForObject(writer,m->indices.data(),GrannyStandardRigidIndexSection);
+    }
+    const auto output=out.string();
+    const bool written=GrannyWriteDataTreeToFile(writer,GrannyCurrentGRNStandardTag,GrannyGRNFileMV_32Bit_LittleEndian,output.c_str(),GrannyStandardSectionCount);
+    GrannyEndFileDataTreeWriting(writer);
+    require(written,"Granny SDK failed to write data tree");
+    // Open the actual serialized bytes through the same native runtime.
+    std::unique_ptr<granny_file,decltype(&GrannyFreeFile)> file(GrannyReadEntireFile(output.c_str()),GrannyFreeFile);
+    require(bool(file),"native readback rejected GR2");
+    auto* got=GrannyGetFileInfo(file.get());
+    require(got&&got->ModelCount==1&&got->SkeletonCount==1&&got->MeshCount==info.MeshCount&&got->MaterialCount==info.MaterialCount&&got->TextureCount==info.TextureCount&&got->VertexDataCount==info.VertexDataCount&&got->TriTopologyCount==info.TriTopologyCount,"native root arrays mismatch");
+    require(got->Models&&got->Models[0]&&got->Models[0]->Skeleton&&got->Models[0]->Skeleton->BoneCount==1&&got->Models[0]->MeshBindingCount==info.MeshCount,"native model binding mismatch");
+    require(got->Models[0]->MeshBindings&&got->Meshes,"native mesh arrays missing");
+    long long readTriangles=0;
+    for(size_t i=0;i<meshes.size();i++){
+        auto* m=got->Meshes[i];auto& src=*meshes[i];
+        require(m&&got->Models[0]->MeshBindings[i].Mesh==m&&m->PrimaryVertexData&&m->PrimaryTopology&&m->BoneBindingCount==1&&m->BoneBindings&&m->BoneBindings[0].BoneName&&std::string(m->BoneBindings[0].BoneName)==RootName,"native mesh binding mismatch");
+        require(m->MaterialBindingCount==1&&m->MaterialBindings&&m->MaterialBindings[0].Material,"native material missing");
+        auto* mat=m->MaterialBindings[0].Material;
+        require(mat->Name&&src.material==mat->Name,"native material name mismatch");
+        auto& expected=materials.at(src.material);
+        if(!expected.filename.empty()){
+            auto* t=GrannyGetMaterialTextureByType(mat,GrannyDiffuseColorTexture);
+            require(t&&t->FromFileName&&expected.filename==t->FromFileName,"native diffuse texture mismatch");
+        }
+        require(GrannyGetMeshVertexCount(m)==count(src.vertices.size())&&GrannyGetMeshIndexCount(m)==count(src.indices.size()),"native geometry count mismatch");
+        std::vector<granny_pnt332_vertex> v(src.vertices.size());std::vector<granny_uint16> ix(src.indices.size());
+        GrannyCopyMeshVertices(m,GrannyPNT332VertexType,v.data());GrannyCopyMeshIndices(m,2,ix.data());
+        require(ix==src.indices,"native index roundtrip mismatch");
+        for(size_t j=0;j<v.size();j++){
+            for(int k=0;k<3;k++)require(v[j].Position[k]==src.vertices[j].Position[k]&&v[j].Normal[k]==src.vertices[j].Normal[k],"native vertex roundtrip mismatch");
+            for(int k=0;k<2;k++)require(v[j].UV[k]==src.vertices[j].UV[k],"native UV roundtrip mismatch");
+        }
+        readTriangles+=ix.size()/3;
+    }
+    require(triangles==readTriangles,"native triangle count mismatch");
+    std::unique_ptr<granny_model_instance,decltype(&GrannyFreeModelInstance)> instance(GrannyInstantiateModel(got->Models[0]),GrannyFreeModelInstance);
+    require(bool(instance),"native model instantiation failed");
+    std::ofstream json(report,std::ios::binary);require(bool(json),"cannot write report");
+    json<<"{\"format\":\"static-sdk-gr2\",\"backend\":\"granny-sdk\",\"roundtripGeometry\":\"pass\",\"staticStructure\":\"pass\",\"nativeDecoder\":\"native-read-pass\",\"nativeModel\":\"pass\",\"clientCompatibility\":\"not-tested\",\"sourceTriangles\":"<<triangles<<",\"outputTriangles\":"<<readTriangles<<",\"modelCount\":1,\"skeletonCount\":1,\"meshCount\":"<<meshes.size()<<",\"materialCount\":"<<matRefs.size()<<",\"textureCount\":"<<texRefs.size()<<"}\n";
+    json.flush();require(bool(json),"cannot finish report");
+    return triangles;
+}
+int wmain(int argc,wchar_t** argv){
+    try{
+        require(argc==5,"usage: m2-gr2-converter input.obj materials.tsv output.gr2 report.json");
+        // Granny's narrow filename API receives only an ASCII name; the parent
+        // directory is selected using the wide Windows filesystem API.
+        auto obj=fs::absolute(argv[1]),table=fs::absolute(argv[2]),out=fs::absolute(argv[3]),report=fs::absolute(argv[4]);
+        fs::current_path(out.parent_path());
+        auto n=build(obj,table,out.filename(),report);
+        std::cout<<"Native GR2 verified: "<<n<<" triangles\n";return 0;
+    }catch(const std::exception& e){std::cerr<<"GR2 converter: "<<e.what()<<"\n";return 1;}
+}

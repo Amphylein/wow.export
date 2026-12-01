@@ -437,3 +437,33 @@ return, exception or decoder crash prevents publishing the staged Metin2
 outputs. A successful report has `nativeDecoder: native-read-pass`; this is
 not a full render, material, animation or client acceptance test. Without the
 environment variable the report says `nativeDecoder: not-tested`.
+
+
+## Native Granny SDK GR2 backend (Windows x64, experimental)
+
+Uses the local licensed Granny 2.11.8.0 header and import library; no SDK files
+are distributed. The SDK serializes a static single-root model with PNT332
+vertices and 16-bit indices, external texture references and full root arrays.
+It writes standard version 7, 32-bit little-endian disk format through the SDK,
+not a hand-built version 6 header. The converter reads the output back using
+the same DLL, checks geometry including UV/normal/index data, diffuse texture
+bindings, and instantiates the model. Ducky and actual client rendering still
+require acceptance testing. No Python or BlenderGranny is needed in this mode.
+
+PowerShell from the wow.export repository:
+
+    $AC = "$env:USERPROFILE\Desktop\AC_work-editor-test"
+    $SDK = "$AC\metin2_client\Srcs\Extern\x64"
+    $DLL = "$AC\metin2_client\Srcs\Client\bin\WorldEditor\x64\Debug\granny2_x64.dll"
+    cmake -S native/gr2 -B build-gr2 -A x64 "-DM2_GRANNY_SDK_ROOT=$SDK" "-DM2_GRANNY_DLL=$DLL"
+    cmake --build build-gr2 --config Release
+    $env:M2_GR2_CONVERTER = (Resolve-Path .\build-gr2\Release\m2-gr2-converter.exe).Path
+    node --test tests/metin2-gr2.integration.test.js
+    bun build.js win-x64
+    Start-Process ".\bin\win-x64\wow.export.exe"
+
+Enable Metin2 profile, DDS and GR2 as before; the environment variable
+selects native backend before the experimental Python fallback. The Python and
+BlenderGranny paths are not needed in native mode. Launch from the same
+PowerShell. Never publish an output when native conversion or readback fails.
+The converter's DLL is copied from the specified WorldEditor path at build.

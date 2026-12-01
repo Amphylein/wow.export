@@ -40,3 +40,14 @@ test('optional real raw GR2 writer and geometry readback',{skip:!process.env.M2_
   ].join('\n'),output,corrupt,path.join(__dirname,'../tools/obj-to-gr2.py')],{timeout:120000});
  }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
+
+test('optional native Granny SDK backend: real model and texture readback',{skip:!process.env.M2_GR2_CONVERTER},async()=>{
+ const dir=await fs.mkdtemp(path.join(os.tmpdir(),'wow-metin2-sdk-'));
+ try{
+  const input=path.join(dir,'fixture.obj'),output=path.join(dir,'fixture.gr2'),report=path.join(dir,'report.json');
+  await fs.writeFile(input,'v -70 0 0\nv 70 0 0\nv 0 0 180\nvn 0 -1 0\nvt 0 0\nvt 1 0\nvt 0.5 1\ng fixture\nusemtl stone\nf 1/1/1 2/2/1 3/3/1\n');
+  const result=await require('../src/js/3D/exporters/Metin2NativeAdapters').writeGr2(input,output,report,[{name:'stone',gr2Texture:'d:/ymir work/assets/stone.dds',textureSize:[4,4]}],dir,{metin2Gr2ConverterPath:process.env.M2_GR2_CONVERTER},()=>{});
+  assert.equal(result.backend,'granny-sdk');assert.equal(result.nativeDecoder,'native-read-pass');assert.equal(result.nativeModel,'pass');assert.equal(result.sourceTriangles,1);assert.equal(result.outputTriangles,1);
+  assert.ok((await fs.stat(output)).size>128);
+ }finally{await fs.rm(dir,{recursive:true,force:true});}
+});

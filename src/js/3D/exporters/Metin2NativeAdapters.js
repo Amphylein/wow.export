@@ -72,6 +72,21 @@ async function prepareTextures(materials,directory,stem,temporary,config,cancel)
  return {materials:out,files,details};
 }
 async function writeGr2(input,output,report,materials,temporary,config,cancel){
+ const native=String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim();
+ if(native){
+  if(materials.some(m=>!m.gr2Texture?.toLowerCase().endsWith('.dds'))&&!config.metin2AllowNonDDS)
+   throw new Error('GR2 material textures must be DDS; enable DDS conversion (or explicitly allow other texture types)');
+  const table=path.join(temporary,'gr2-materials.tsv');
+  const field=value=>{const s=String(value??'');if(/[\t\r\n\0]/.test(s))throw new Error('Invalid material table field');return s;};
+  await fsp.writeFile(table,materials.map(m=>[m.name,m.gr2Texture,m.textureSize?.[0]||0,m.textureSize?.[1]||0].map(field).join('\t')).join('\n'),'utf8');
+  cancel();
+  await runTool(native,[input,table,output,report],600000);
+  const result=JSON.parse(await fsp.readFile(report,'utf8'));
+  if(result.backend!=='granny-sdk'||result.nativeDecoder!=='native-read-pass'||result.nativeModel!=='pass'||result.staticStructure!=='pass'||result.roundtripGeometry!=='pass'||result.modelCount!==1||result.skeletonCount!==1||result.sourceTriangles!==result.outputTriangles||!Number.isSafeInteger(result.outputTriangles)||result.outputTriangles<=0)
+   throw new Error('Native Granny SDK readback failed');
+  if(!(await fsp.stat(output)).size)throw new Error('Native converter produced no GR2');
+  cancel();return result;
+ }
  const python=String(config.metin2PythonPath||process.env.M2_PYTHON||'').trim();
  const root=String(config.metin2Gr2WriterRoot||process.env.M2_GR2_WRITER_ROOT||'').trim();
  if(!path.isAbsolute(root))throw new Error('Set the absolute BlenderGranny checkout root');
