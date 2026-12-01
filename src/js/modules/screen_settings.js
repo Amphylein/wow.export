@@ -199,12 +199,15 @@ module.exports = {
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2WriteDDS"/><span>Convert exported PNG textures to legacy DDS</span></label>
 				<select v-model="$core.view.configEdit.metin2DDSFormat"><option value="BC3_UNORM">DXT5 / BC3 (alpha)</option><option value="B8G8R8A8_UNORM">Uncompressed BGRA8</option></select>
 				<input type="text" v-model="$core.view.configEdit.metin2TexconvPath" placeholder="Absolute texconv.exe path"/>
-				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2WriteGr2"/><span>Write raw static GR2 using separate BlenderGranny writer</span></label>
+				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2WriteGr2"/><span>Write static GR2 (native Granny SDK preferred)</span></label>
+				<p>Native GR2 converter: absolute path to m2-gr2-converter.exe. Environment fallback: M2_GR2_CONVERTER. No Python or BlenderGranny needed when configured.</p>
+				<input type="text" v-model="$core.view.configEdit.metin2Gr2ConverterPath" placeholder="Absolute m2-gr2-converter.exe path"/>
+				<p>Experimental raw fallback only (leave unused for SDK exports):</p>
 				<input type="text" v-model="$core.view.configEdit.metin2PythonPath" placeholder="Absolute python.exe path"/>
 				<input type="text" v-model="$core.view.configEdit.metin2Gr2WriterRoot" placeholder="BlenderGranny checkout root"/>
 				<input type="text" v-model="$core.view.configEdit.metin2TexturePrefix" placeholder="Game texture prefix (optional) e.g. d:/ymir work/assets"/>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2AllowNonDDS"/><span>Allow non-DDS GR2 texture references (not recommended)</span></label>
-				<p>GR2 raw output has a geometry read-back gate but still requires a native Metin2/Granny test. DDS requires upstream textures and alpha export.</p>
+				<p>Native SDK output requires successful Granny decode, geometry/material readback and model instantiation. Ducky and actual client rendering still need testing. Raw fallback is experimental. DDS requires upstream textures and alpha export.</p>
 				<p>Absolute path to m2-asset-collision-import.exe (recommended) or m2-collision-generator.exe. Environment fallback: M2_AMPHYCOL_GENERATOR. No executable is bundled.</p>
 				<input type="text" v-model="$core.view.configEdit.metin2GeneratorPath" placeholder="C:\\Tools\\m2-asset-collision-import.exe"/>
 			</div>

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -30,7 +31,7 @@ static granny_int32 count(size_t n) {
     require(n <= size_t(std::numeric_limits<granny_int32>::max()),"count exceeds Granny limit");
     return static_cast<granny_int32>(n);
 }
-template<class T> static T* data(std::vector<T>& v) { return v.empty()?nullptr:v.data(); }
+template<class T> static T* ptrOrNull(std::vector<T>& v) { return v.empty()?nullptr:v.data(); }
 static std::string trim(std::string s) {
     const auto a=s.find_first_not_of(" \t\r\n");
     return a==std::string::npos?"":s.substr(a,s.find_last_not_of(" \t\r\n")-a+1);
@@ -190,18 +191,18 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     }
     auto name=obj.stem().u8string(); std::string modelName(name.begin(),name.end());
     granny_model model{};model.Name=modelName.c_str();model.Skeleton=&skeleton;GrannyMakeIdentity(&model.InitialPlacement);
-    model.MeshBindingCount=count(bindings.size());model.MeshBindings=data(bindings);
+    model.MeshBindingCount=count(bindings.size());model.MeshBindings=ptrOrNull(bindings);
     granny_skeleton* skeletonRef=&skeleton;granny_model* modelRef=&model;
     granny_art_tool_info art{};art.FromArtToolName="wow.export Metin2";art.ArtToolPointerSize=64;art.UnitsPerMeter=100;
     art.RightVector[0]=1;art.UpVector[2]=1;art.BackVector[1]=-1;
     granny_exporter_info exporter{};char exporterName[]="Metin2 native GR2";exporter.ExporterName=exporterName;exporter.ExporterMajorRevision=1;
     granny_file_info info{};info.ArtToolInfo=&art;info.ExporterInfo=&exporter;info.FromFileName=modelName.c_str();
-    info.TextureCount=count(texRefs.size());info.Textures=data(texRefs);
-    info.MaterialCount=count(matRefs.size());info.Materials=data(matRefs);
+    info.TextureCount=count(texRefs.size());info.Textures=ptrOrNull(texRefs);
+    info.MaterialCount=count(matRefs.size());info.Materials=ptrOrNull(matRefs);
     info.SkeletonCount=1;info.Skeletons=&skeletonRef;
-    info.VertexDataCount=count(vdRefs.size());info.VertexDatas=data(vdRefs);
-    info.TriTopologyCount=count(topoRefs.size());info.TriTopologies=data(topoRefs);
-    info.MeshCount=count(meshRefs.size());info.Meshes=data(meshRefs);info.ModelCount=1;info.Models=&modelRef;
+    info.VertexDataCount=count(vdRefs.size());info.VertexDatas=ptrOrNull(vdRefs);
+    info.TriTopologyCount=count(topoRefs.size());info.TriTopologies=ptrOrNull(topoRefs);
+    info.MeshCount=count(meshRefs.size());info.Meshes=ptrOrNull(meshRefs);info.ModelCount=1;info.Models=&modelRef;
     auto* writer=GrannyBeginFileDataTreeWriting(GrannyFileInfoType,&info,GrannyStandardMainSection,GrannyStandardMainSection);
     require(writer!=nullptr,"GrannyBeginFileDataTreeWriting failed");
     for(auto& m:meshes){

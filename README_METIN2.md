@@ -467,3 +467,8 @@ selects native backend before the experimental Python fallback. The Python and
 BlenderGranny paths are not needed in native mode. Launch from the same
 PowerShell. Never publish an output when native conversion or readback fails.
 The converter's DLL is copied from the specified WorldEditor path at build.
+
+Alternatively paste the converter executable's absolute path into the new
+`Native GR2 converter` settings field and Apply. This persists the choice;
+the environment variable is only required for the optional test or if the
+settings field is blank.
