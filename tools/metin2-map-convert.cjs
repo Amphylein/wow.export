@@ -229,12 +229,56 @@ function selftest(){
 }
 
 const fs=require("node:fs"),path=require("node:path");
+
+function readBundle(root){
+ const manifest=JSON.parse(fs.readFileSync(path.join(root,"terrain-bundle.json"),"utf8"));
+ if(manifest.version!==1||manifest.rawDirectory!=="raw"||!/^[a-z0-9_-]+\.wdt$/i.test(manifest.wdt)||!/^textureset\\[a-z0-9_-]+\.txt$/i.test(manifest.textureSet))throw Error("invalid terrain bundle manifest");
+ if(!/^d:\/ymir work\/[a-z0-9_ /-]+$/i.test(manifest.texturePrefix))throw Error("invalid bundle game texture prefix");
+ const setName=manifest.textureSet.split("\\")[1],setFile=path.join(root,"textureset",setName),setText=fs.readFileSync(setFile,"utf8");
+ const mapping=JSON.parse(fs.readFileSync(path.join(root,"texture-map.json"),"utf8"));
+ if(!Array.isArray(manifest.dds)||!manifest.dds.length||manifest.dds.length>255)throw Error("invalid bundle DDS inventory");
+ const files=manifest.dds.map(e=>{
+ if(!/^[a-z0-9_-]+\.dds$/i.test(e.file)||!Number.isInteger(e.sourceFileDataID)||!Number.isInteger(mapping[e.sourceFileDataID]))throw Error("invalid bundle DDS entry");
+ const source=path.join(root,"dds",e.file),data=fs.readFileSync(source);
+ if(data.length<128||data.toString("ascii",0,4)!=="DDS "||data.toString("ascii",84,88)!=="DXT5")throw Error("invalid bundle DDS "+e.file);
+ const sha=require("node:crypto").createHash("sha256").update(data).digest("hex");
+ if(sha!==e.sha256)throw Error("bundle DDS changed since export: "+e.file);
+ if(!setText.includes('"'+manifest.texturePrefix+"/"+e.file+'"'))throw Error("TextureSet missing DDS "+e.file);
+ return {source,name:e.file};
+ });
+ const ids=Object.keys(mapping);
+ if(ids.length!==files.length||new Set(Object.values(mapping)).size!==files.length||Object.values(mapping).some(i=>i<1||i>files.length)||new Set(files.map(e=>e.name.toLowerCase())).size!==files.length)throw Error("invalid bundle texture mapping");
+ return {manifest,setName,setFile,files};
+}
+function installBundleFile(source,dest,created){
+ fs.mkdirSync(path.dirname(dest),{recursive:true});
+ if(fs.existsSync(dest)){
+ if(!fs.lstatSync(dest).isFile()||!fs.readFileSync(dest).equals(fs.readFileSync(source)))throw Error("asset already exists with different contents: "+dest);
+ return;
+ }
+ const tmp=fs.mkdtempSync(path.join(path.dirname(dest),".wow-asset-"));
+ try{
+ const stage=path.join(tmp,"asset");
+ fs.copyFileSync(source,stage,fs.constants.COPYFILE_EXCL);
+ try{fs.linkSync(stage,dest);created.push(dest);}
+ catch(e){if(e.code!=="EEXIST"||!fs.lstatSync(dest).isFile()||!fs.readFileSync(dest).equals(fs.readFileSync(source)))throw e;}
+ }finally{fs.rmSync(tmp,{recursive:true,force:true});}
+}
+
 function main(){
  const args=process.argv.slice(2);
  if(args[0]==="--self-test"){console.log(selftest());return;}
  const inspect=args[0]==="--inspect";if(inspect)args.shift();
  const options={};
- for(let i=0;i<args.length;i+=2){if(!["--input","--template","--out","--textures","--wdt","--water-types"].includes(args[i])||!args[i+1])throw Error("usage: node tools/metin2-map-convert.cjs --input RAW_DIR --template EMPTY_MAP --out NEW_MAP [--textures mapping.json --wdt map.wdt]");options[args[i]]=args[i+1];}
+ for(let i=0;i<args.length;i+=2){if(!["--input","--template","--out","--textures","--wdt","--water-types","--bundle","--textureset-dir","--dds-dir"].includes(args[i])||!args[i+1])throw Error("usage: node tools/metin2-map-convert.cjs --input RAW_DIR --template EMPTY_MAP --out NEW_MAP [--textures mapping.json --wdt map.wdt]");options[args[i]]=args[i+1];}
+ let bundle=null;
+ if(options["--bundle"]){
+ if(options["--input"]||options["--textures"]||options["--wdt"])throw Error("use --bundle OR explicit input/texture/WDT arguments");
+ const root=path.resolve(options["--bundle"]);bundle=readBundle(root);
+ options["--input"]=path.join(root,"raw");options["--wdt"]=path.join(root,"raw",bundle.manifest.wdt);options["--textures"]=path.join(root,"texture-map.json");
+ if(!inspect&&!options["--textureset-dir"])throw Error("--bundle conversion requires --textureset-dir (actual editor/client textureset directory)");
+ if(!inspect&&!options["--dds-dir"]&&process.platform!=="win32")throw Error("specify --dds-dir for non-Windows conversion");
+ }
  const input=options["--input"],template=options["--template"],out=options["--out"];
  if(!input||(!inspect&&(!template||!out)))throw Error("input required; conversion also requires template and out");
  const files=fs.readdirSync(input).filter(n=>/_\d+_\d+\.adt$/i.test(n)).sort();
@@ -271,11 +315,16 @@ function main(){
  for(const [name,n] of [["height.raw",131*131*2],["tile.raw",258*258]])if(fs.statSync(path.join(dir,name)).size!==n)throw Error("wrong template file size: "+dir+"/"+name);
  }
  const parent=path.dirname(output);fs.mkdirSync(parent,{recursive:true});
- const stage=fs.mkdtempSync(path.join(parent,".wow-map-stage-"));
+ const stage=fs.mkdtempSync(path.join(parent,".wow-map-stage-")),createdAssets=[];
  try{
  // Template is deliberately user-created: retain native area/water/attr/shadow format.
  fs.cpSync(source,stage,{recursive:true,force:true});
- fs.writeFileSync(path.join(stage,"Setting.txt"),settings.replace(/^(\s*HeightScale\s+)[\d.eE+-]+/mi,(_,prefix)=>prefix+scale.toFixed(6)));
+ let nextSettings=settings.replace(/^(\s*HeightScale\s+)[\d.eE+-]+/mi,(_,prefix)=>prefix+scale.toFixed(6));
+ if(bundle){
+ if(!/^\s*TextureSet[ \t]+[^\r\n]+/mi.test(nextSettings))throw Error("template lacks TextureSet");
+ nextSettings=nextSettings.replace(/^(\s*TextureSet[ \t]+)[^\r\n]+/mi,(_,prefix)=>prefix+bundle.manifest.textureSet);
+ }
+ fs.writeFileSync(path.join(stage,"Setting.txt"),nextSettings);
  for(let y=0;y<g.countY;y++)for(let x=0;x<g.countX;x++){
  const dir=path.join(stage,sector(x,y));
  fs.writeFileSync(path.join(dir,"height.raw"),nativeHeight(g,x,y,scale));
@@ -285,9 +334,15 @@ function main(){
  const area=path.join(dir,"AreaProperty.txt");if(fs.existsSync(area)){const s=fs.readFileSync(area,"utf8");fs.writeFileSync(area,s.replace(/^(\s*AreaName\s+).*$/mi,(_,prefix)=>prefix+JSON.stringify(path.basename(output))).replace(/^(\s*NumWater\s+)\d+/mi,(m,prefix)=>water?prefix+water.count:m));}
  }
  fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:g.minH,cmPerWowUnit:96,zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,liquidSummary,waterTypes,limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
+ if(bundle){
+ const ddsDir=path.resolve(options["--dds-dir"]||bundle.manifest.texturePrefix),setsDir=path.resolve(options["--textureset-dir"]);
+ for(const dir of [ddsDir,setsDir])if(dir===output||dir.startsWith(output+path.sep)||dir===source||dir.startsWith(source+path.sep))throw Error("asset directories must be outside template/output map");
+ for(const file of bundle.files)installBundleFile(file.source,path.join(ddsDir,file.name),createdAssets);
+ installBundleFile(bundle.setFile,path.join(setsDir,bundle.setName),createdAssets);
+ }
  if(fs.existsSync(output))throw Error("output already exists");
  fs.renameSync(stage,output);
- }catch(e){fs.rmSync(stage,{recursive:true,force:true});throw e;}
+ }catch(e){for(const dest of createdAssets.reverse())try{fs.unlinkSync(dest);}catch{}fs.rmSync(stage,{recursive:true,force:true});throw e;}
  console.log("Created "+output+" ("+g.countX+"x"+g.countY+" sectors), "+g.holes+" chunks with filled holes. Rebuild derived data in WorldEditor.");
  if(!mapping)console.log("Height-only: template textures retained.");
 }
