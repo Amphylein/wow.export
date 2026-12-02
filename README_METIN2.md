@@ -702,3 +702,15 @@ billboard and particle paths remain available in the same WMO. Emitter-bearing
 and billboard-weighted instances stay static until bone-bound FX are supported.
 Rebuild the native converter; standalone M2 and elevator protocols 1/2 retain
 their previous weighted-mesh policy. Static collision is unchanged.
+
+## Direct external SKEL support
+
+The native rig source resolver loads a standalone external SKEL hierarchy using
+its own sequence table, global sequences and external ANIM offsets. Original M2
+geometry, weights, material data and collision arrays are unchanged. Both
+standalone native M2 and animated WMO doodads use this resolver. Source skeleton
+FileDataID is reported. Inherited SKEL (SKPD parent reference) is deliberately
+rejected, rather than combining incompatible hierarchies or source slot indices.
+Global sequence tracks are not re-converted while external SKEL ANIMs are patched.
+No external SKEL file is needed in the resulting native GR2 runtime. Source game
+file and native Windows acceptance are still required.

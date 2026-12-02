@@ -71,11 +71,11 @@ function combineWmoRig(obj,selected,t,descriptors){
     for(let k=4;k<8;k++)if(weight[k])weight[k]+=offset;
     weightsByVertex.set(base+data.used[j],weight);
    }
-   accepted.push({instanceIndex:d.instanceIndex,fileDataID:d.fileDataID,boneOffset:offset,sourceBoneCount:data.bones.length,clip,period});
+   accepted.push({instanceIndex:d.instanceIndex,fileDataID:d.fileDataID,boneOffset:offset,sourceBoneCount:data.bones.length,sourceSkeletonFileID:d.m2.metin2RigSkeletonFileID??null,clip,period});
    combined=next;
   }catch(err){skip(err.message);}
  }
- const report={version:1,mode:'wmo-collision-free-ambient',animatedInstances:accepted.length,skipped,instances:accepted.map(a=>({instanceIndex:a.instanceIndex,fileDataID:a.fileDataID,firstRigBoneIndex:a.boneOffset+1,sourceBoneCount:a.sourceBoneCount,sourceClip:a.clip.name,sourceDurationSeconds:a.period/1000})),durationSeconds:combined/1000,collision:'static-original-unmodified'};
+ const report={version:1,mode:'wmo-collision-free-ambient',animatedInstances:accepted.length,skipped,instances:accepted.map(a=>({instanceIndex:a.instanceIndex,fileDataID:a.fileDataID,firstRigBoneIndex:a.boneOffset+1,sourceBoneCount:a.sourceBoneCount,sourceSkeletonFileID:a.sourceSkeletonFileID,sourceClip:a.clip.name,sourceDurationSeconds:a.period/1000})),durationSeconds:combined/1000,collision:'static-original-unmodified'};
  if(!accepted.length)return {rig:null,report};
  const weights=used.map(i=>weightsByVertex.get(i)||[255,0,0,0,0,0,0,0]);
  const lines=['M2RIG 3',[bones.length,weights.length,1].join(' ')];

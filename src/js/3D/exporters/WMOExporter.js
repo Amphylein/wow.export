@@ -678,9 +678,9 @@ class WMOExporter {
 						if (magic !== constants.MAGIC.MD21) throw new Error('Unsupported doodad format: '+id);
 						const exporter = new M2Exporter(data, [], id);
 						await exporter.m2.load();
-						let rigLoadError=null;
+						let rigLoadError=null,rigSource=exporter.m2;
 						if(config.metin2AnimateWmoDoodads===true&&!exporter.m2.collisionIndices?.length){
-							try{await require('./Metin2Rig').loadRigAnimations(exporter.m2,()=>{if(helper.isCancelled())throw Error('Cancelled');},{ambientOnly:true});}
+							try{rigSource=await require('./Metin2Rig').resolveRigSource(exporter.m2,()=>{if(helper.isCancelled())throw Error('Cancelled');},{ambientOnly:true});}
 							catch(err){rigLoadError=err.message;}
 							if(helper.isCancelled())return;
 						}
@@ -696,7 +696,7 @@ class WMOExporter {
 							rename.set(material.name,name);
 							materials.push({...material,name});
 						}
-						cache.set(id,{m2:exporter.m2,skin,rigLoadError,materialFor:k=>{
+						cache.set(id,{m2:exporter.m2,skin,rigSource,rigLoadError,materialFor:k=>{
 							const unit=skin.textureUnits.find(t=>t.skinSectionIndex===k);
 							const texture=unit?exporter.m2.textures[exporter.m2.textureCombos[unit.textureComboIndex]]:null;
 							return rename.get(textures?.get(texture?.fileDataID)?.matName);
@@ -705,7 +705,7 @@ class WMOExporter {
 					const model=cache.get(id);
 					const vertexOffset=render.verts.length/3,meshOffset=render.meshes.length;
 					Metin2Doodads.appendDoodad(render,parts,model,instance,i,model.materialFor);
-					if(config.metin2AnimateWmoDoodads===true)doodadRigs.push({instanceIndex:i,fileDataID:id,instance,vertexOffset,m2:model.m2,loadError:model.rigLoadError,indices:render.meshes.slice(meshOffset).flatMap(m=>m.triangles)});
+					if(config.metin2AnimateWmoDoodads===true)doodadRigs.push({instanceIndex:i,fileDataID:id,instance,vertexOffset,m2:model.rigSource,loadError:model.rigLoadError,indices:render.meshes.slice(meshOffset).flatMap(m=>m.triangles)});
 					instanceReport.push({instanceIndex:i,fileDataID:id,position:instance.position,rotation:instance.rotation,scale:instance.scale,sourceFx:require('../loaders/M2FxInventory').summarizeM2Fx(model.m2)});
 				}
 			}

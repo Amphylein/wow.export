@@ -97,6 +97,31 @@ async function loadRigAnimations(m2,cancel=()=>{},options={}){
  // Track-level count checks below still reject truncated or unloaded slots.
  m2.metin2RigFailedExternal=failed;
 }
+// Resolve the exact source hierarchy without replacing the original M2 used by
+// materials, skin/geosets, collision or source metadata. A direct SKEL has its
+// own sequence table and ANIM offsets. Never apply the M2 slot index to it.
+async function resolveRigSource(m2,cancel=()=>{},options={}){
+ cancel();
+ const id=m2.skeletonFileID;
+ if(!id){await loadRigAnimations(m2,cancel,options);cancel();return m2;}
+ if(!Number.isSafeInteger(id)||id<1||id>0xffffffff)throw Error('Invalid external SKEL file ID');
+ const load=options.loadSkeleton||async function(fileID){
+  const SKELLoader=require('../loaders/SKELLoader');
+  const core=require('../../core');
+  const skel=new SKELLoader(await core.view.casc.getFile(fileID));
+  await skel.load();return skel;
+ };
+ const skel=await load(id);cancel();
+ if(!skel)throw Error('External SKEL not available: '+id);
+ if(skel.parent_skel_file_id>0)throw Error('Inherited SKEL hierarchy not supported yet: '+id+' -> '+skel.parent_skel_file_id);
+ if(!Array.isArray(skel.bones)||!skel.bones.length||skel.bones.length>MAX_BONES)throw Error('Invalid external SKEL bone hierarchy');
+ if(!Array.isArray(skel.animations))throw Error('External SKEL missing sequence table');
+ await loadRigAnimations(skel,cancel,options);cancel();
+ return Object.assign(Object.create(m2),{
+  skeletonFileID:0,metin2RigSkeletonFileID:id,bones:skel.bones,animations:skel.animations,
+  globalLoops:skel.globalLoops||[],animFiles:skel.animFiles,metin2RigFailedExternal:skel.metin2RigFailedExternal
+ });
+}
 function makeRig(m2,indices,t,options={}){
  if(m2.skeletonFileID>0)throw Error('External SKEL hierarchy not supported by native rig exporter yet');
  if(!m2.bones?.length||m2.bones.length>MAX_BONES)throw Error('Native rig needs 1..255 original bones');
@@ -192,6 +217,6 @@ function makeRig(m2,indices,t,options={}){
   lines.push(['M2PLATFORM',1,m.sourceBoneIndex,m.durationSeconds,m.staticTriangleCount,m.platformTriangleCount,flags,m.translationKeysCm.length].join(' '));
   for(const key of m.translationKeysCm)lines.push(key.join(' '));
  }
- return {text:lines.join('\n')+'\n',platform,...(options.structured?{data:{bones,weights,clips,used}}:{}),report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,vertexCount:weights.length,animationCount:clips.length,clips:clips.map(({name,duration})=>({name,duration})),skipped,keyCount,globalSequencePolicy:'sampled within each clip; ambient M2_-1_0 uses bounded common period',stepPolicy:'one-millisecond transition approximation',collision:platform?'explicit-static-and-kinematic-split':'static-rest-pose'}};
+ return {text:lines.join('\n')+'\n',platform,...(options.structured?{data:{bones,weights,clips,used}}:{}),report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,sourceSkeletonFileID:m2.metin2RigSkeletonFileID??null,vertexCount:weights.length,animationCount:clips.length,clips:clips.map(({name,duration})=>({name,duration})),skipped,keyCount,globalSequencePolicy:'sampled within each clip; ambient M2_-1_0 uses bounded common period',stepPolicy:'one-millisecond transition approximation',collision:platform?'explicit-static-and-kinematic-split':'static-rest-pose'}};
 }
-module.exports={makeRig,resolveSlot,loadRigAnimations};
+module.exports={makeRig,resolveSlot,loadRigAnimations,resolveRigSource};

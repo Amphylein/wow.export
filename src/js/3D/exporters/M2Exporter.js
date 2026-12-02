@@ -909,8 +909,7 @@ class M2Exporter {
 		if (metin2Profile) {
 			if(config.metin2WriteRig===true){
 				if(obj.verts.length!==this.m2.vertices.length)throw Error('Native rig requires original M2 vertices without merged equipment');
-				await require('./Metin2Rig').loadRigAnimations(this.m2,()=>{if(helper.isCancelled())throw Error('Metin2 rig export cancelled');});
-				obj.metin2RigSource=this.m2;
+				obj.metin2RigSource=await require('./Metin2Rig').resolveRigSource(this.m2,()=>{if(helper.isCancelled())throw Error('Metin2 rig export cancelled');});
 			}
 			const files = await Metin2Export.exportStatic(out, obj, Metin2Export.m2Collision(this.m2), config, helper,
 				{ type: 'M2', fileDataID: this.fileDataID, sourceFx:require('../loaders/M2FxInventory').summarizeM2Fx(this.m2), sourceParticles:require('../loaders/M2ParticleDefinitions').particleSource(this.m2), warnings: ['Collision is the original model collision, independent of the selected visual geosets.'] },mtl.materials);
