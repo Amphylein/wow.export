@@ -285,6 +285,7 @@ function selftest(){
 }
 
 const fs=require("node:fs"),path=require("node:path");
+const {inspectDDS}=require("../src/js/3D/exporters/Metin2DDSValidation");
 
 function readBundle(root){
  const manifest=JSON.parse(fs.readFileSync(path.join(root,"terrain-bundle.json"),"utf8"));
@@ -296,7 +297,8 @@ function readBundle(root){
  const files=manifest.dds.map(e=>{
  if(!/^[a-z0-9_-]+\.dds$/i.test(e.file)||!Number.isInteger(e.sourceFileDataID)||!Number.isInteger(mapping[e.sourceFileDataID]))throw Error("invalid bundle DDS entry");
  const source=path.join(root,"dds",e.file),data=fs.readFileSync(source);
- if(data.length<128||data.toString("ascii",0,4)!=="DDS "||data.toString("ascii",84,88)!=="DXT5")throw Error("invalid bundle DDS "+e.file);
+ let info;try{info=inspectDDS(data,"BC3_UNORM");}catch(error){throw Error("invalid bundle DDS "+e.file+": "+error.message);}
+ for(const key of ["width","height","mips","format"])if(e[key]!==info[key])throw Error("bundle DDS metadata mismatch: "+e.file+" ("+key+")");
  const sha=require("node:crypto").createHash("sha256").update(data).digest("hex");
  if(sha!==e.sha256)throw Error("bundle DDS changed since export: "+e.file);
  if(!setText.includes('"'+manifest.texturePrefix+"/"+e.file+'"'))throw Error("TextureSet missing DDS "+e.file);

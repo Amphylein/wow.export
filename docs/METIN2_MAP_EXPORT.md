@@ -268,3 +268,9 @@ DDS path rather than merely checking that a filename appears somewhere.
 The map creation path remains legacy-only: compile and validate Jolt
 artifacts later through the WorldEditor workflow. Native runtime acceptance,
 real texture tiling, water orientation and visual quality remain pending.
+
+## M2d — shared DDS import validation
+
+The terrain bundle importer now uses the same legacy DDS validator as the model exporter. It rejects invalid headers, non-DXT5 terrain files, incomplete mip chains, truncated or surplus payloads, and mismatched manifest width/height/mips/format before map creation. SHA256 and TextureSet index checks remain in place. The model validator was extracted unchanged into a shared module.
+
+Run `node --test tests/metin2-dds-validation.test.js` and `node tools/metin2-map-convert.cjs --self-test`. The five DDS regression cases were executed in a JavaScript isolate with a byte-buffer fixture, not the native Node test runner; converter pure self-tests passed. Real Texconv and WorldEditor acceptance remain pending.
