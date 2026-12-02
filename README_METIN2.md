@@ -662,3 +662,26 @@ against the key data, including maximum displacement. Ordinary rigs still
 use M2RIG 1. Platform JSON remains a diagnostic/integration manifest; the
 runtime can obtain the same metadata directly from the GR2 once the consumer
 is integrated. Collision file flags: bit 0 stationary, bit 1 moving.
+
+
+### Reproducible elevator acceptance test
+
+Build the local licensed Granny SDK converter as described above, then
+set M2_GR2_CONVERTER and the optional M2_AMPHYCOL_GENERATOR to absolute
+local executable paths. Run:
+
+    node --test tests/metin2-rig.test.js tests/metin2-platform.test.js tests/metin2-gr2.integration.test.js tests/metin2-platform.integration.test.js
+    node tools/metin2-elevator-fixture.js <fresh output directory>
+
+The fixture is an original synthetic platform and stationary frame, with
+no dependencies on a WoW installation. It moves 400 cm over an 8-second
+loop: wait 1 second, travel 3, wait 1, return 3. Use --texture with an
+existing absolute game DDS for a textured fixture, or
+--no-collision-generator for a visual-only diagnostic.
+Native tests skip when the relevant local executable is unavailable.
+Expected native result: two clips, three bones including synthetic root,
+36 render triangles, 24 stationary collision triangles, 12 moving
+collision triangles, platformReadback=pass. The native converter must
+verify the embedded translation metadata against sampled Granny matrices.
+A successful fixture export does not prove in-game character transport;
+that requires Jolt integration and a playtest.
