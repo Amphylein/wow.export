@@ -385,3 +385,20 @@ assets; explicit noncolliding decisions are required. No model conversion,
 properties, or placement are performed by M3a. Existing terrain-only mode
 is unchanged. Three pure inventory regressions passed in an isolate; GUI
 CASC and native Node tests remain pending.
+
+
+## M2g — area-filtered native tile texture selection
+
+A 32 m imported MCNK has 64x64 MCAL samples but only 32x32 native
+one-metre texture cells. Select the dominant diffuse ID by integrating
+the four source alpha samples per native cell, using sequential layer
+weights as in the wow.export legacy terrain shader. Combine repeated
+diffuse IDs before selecting the winner. This avoids aliasing from
+picking just one source texel. The legacy native splat generator still
+approximates transitions; exact WoW alpha/height blending is not claimed.
+Existing bundles can be converted again to a fresh output directory with
+this converter without re-extracting textures (M2f UV changes still
+require an updated bundle). Synthetic area coverage, repeated IDs,
+axis orientation and horizontal/vertical texture seams plus the full
+pure converter self-test passed in a JavaScript isolate. Native Node
+and WorldEditor visual acceptance are pending.

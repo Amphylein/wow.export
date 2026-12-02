@@ -97,13 +97,23 @@ function nativeHeight(g,sx,sy,scale){
  }return data;
 }
 
+// Each native 1 m tile covers a 2x2 block of the 64x64 MCAL
+// samples in a 32 m MCNK. Integrate sequential alpha weights, then select
+// the dominant material; repeated diffuse IDs contribute to the same weight.
 function dominant(c,u,v){
- if(!c.layers)throw Error("missing texture layers");
- const x=Math.min(63,Math.floor(u*64)),y=Math.min(63,Math.floor(v*64));let remaining=1,best=-1,id=0;
- for(let i=c.layers.length-1;i>=0;i--){
- const l=c.layers[i],a=i===0?1:l.alpha[y*64+x]/255,w=a*remaining;remaining*=1-a;
- if(w>best){best=w;id=l.id;}
- }return id;
+ if(!c.layers?.length)throw Error("missing texture layers");
+ const x=Math.min(62,Math.max(0,Math.floor(u*32)*2)),y=Math.min(62,Math.max(0,Math.floor(v*32)*2));
+ const weights=new Map();
+ for(let dy=0;dy<2;dy++)for(let dx=0;dx<2;dx++){
+  let remaining=1;
+  for(let i=c.layers.length-1;i>=0;i--){
+   const l=c.layers[i],a=i===0?1:l.alpha[(y+dy)*64+x+dx]/255,w=a*remaining;
+   remaining*=1-a;weights.set(l.id,(weights.get(l.id)||0)+w);
+  }
+ }
+ let best=-1,id=0;
+ for(const [key,w] of weights)if(w>best){best=w;id=key;}
+ return id;
 }
 
 function nativeTiles(g,sx,sy,mapping){
@@ -238,6 +248,22 @@ function selftest(){
  if(h(a,0,0)!==1000||h(a,2,0)!==1096||h(a,0,2)!==1192)throw Error("height orientation");
  const t=nativeTiles(g,0,0,{"7":1,"8":2}),t2=nativeTiles(g,1,0,{"7":1,"8":2});
  if(t[1*258+1]!==1||t2[1*258+1]!==2)throw Error("texture orientation");
+ // A single high alpha texel must not dominate a mostly base-covered tile.
+ const sparse=new Uint8Array(4096);sparse[65]=255;
+ const mixed={layers:[{id:7},{id:8,alpha:sparse}]};
+ if(dominant(mixed,1/64,1/64)!==7)throw Error("MCAL area filter");
+ sparse[0]=255;sparse[1]=255;
+ if(dominant(mixed,1/64,1/64)!==8)throw Error("MCAL majority coverage");
+ const repeated={layers:[{id:7},{id:8,alpha:new Uint8Array(4096).fill(100)},{id:7,alpha:new Uint8Array(4096).fill(80)}]};
+ if(dominant(repeated,1/64,1/64)!==7)throw Error("MCAL repeated diffuse ID");
+ const directional=new Uint8Array(4096);for(let y=0;y<64;y++)for(let x=32;x<64;x++)directional[y*64+x]=255;
+ const dir={layers:[{id:7},{id:8,alpha:directional}]};
+ if(dominant(dir,.75,.25)!==8||dominant(dir,.25,.75)!==7)throw Error("MCAL axis orientation");
+ const eastTexture=nativeTiles(g,1,0,{"7":1,"8":2}),southTexture=nativeTiles(g,0,1,{"7":1,"8":2});
+ for(let i=0;i<258;i++){
+  if(t[i*258+256]!==eastTexture[i*258]||t[i*258+257]!==eastTexture[i*258+1])throw Error("horizontal texture seam");
+  if(t[256*258+i]!==southTexture[i]||t[257*258+i]!==southTexture[258+i])throw Error("vertical texture seam");
+ }
  const packed=new Uint8Array(2048).fill(0xf1),alpha=readAlpha(packed,0,packed.length,false,false);
  if(alpha[0]!==17||alpha[1]!==255)throw Error("4-bit alpha");
  const rle=[];for(let i=0;i<32;i++)rle.push(255,123);rle.push(160,123);const dec=readAlpha(Uint8Array.from(rle),0,rle.length,true,true);if(dec[4095]!==123)throw Error("RLE alpha");
@@ -313,7 +339,7 @@ function selftest(){
  let failed=false;try{validateBundleTextureSet(sampleSet,[{sourceFileDataID:7,file:"other_7.dds"}],{7:1},prefix);}catch{failed=true;}if(!failed)throw Error("TextureSet mismatch accepted");
  const limits=waterRange({minH:10,maxH:20},[{water:[{height:-20,mask:new Uint8Array([1])},{height:200,mask:new Uint8Array([1])}]}]);
  if(limits.lo!==-20||limits.hi!==200)throw Error("water global height range");
- return "PASS: per-type MH2O diagnostics, bundle TextureSet integrity, native map skeleton, flat water and attr codec, binary ADT/tex0 parsing, map dimensions, horizontal/vertical/ADT seams, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
+ return "PASS: MCAL area filter and texture seams, per-type MH2O diagnostics, bundle TextureSet integrity, native map skeleton, flat water and attr codec, binary ADT/tex0 parsing, map dimensions, horizontal/vertical/ADT seams, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
 }
 
 const fs=require("node:fs"),path=require("node:path");
