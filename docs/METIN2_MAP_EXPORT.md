@@ -295,10 +295,75 @@ non-flat, empty, invalid dimensions and dry ADTs) passed in a JavaScript
 isolate. Native Node CLI and real Windows/CASC/Texconv/WorldEditor
 acceptance were not run in this development environment.
 
+### Planned: export performance, persistent cache and recovery (high priority)
+
+Priority: immediately after the first native terrain/object map acceptance,
+and before Amphy Water System, caves and continent/open-world streaming.
+Correctness fixes needed for that first acceptance remain first. Do not
+interrupt an active export or require repeated full exports for converter-only
+changes. This is a planned workstream, not implemented acceleration.
+
+Reference hardware for acceptance: MSI GP73 Leopard 8RE, Intel Core i7-8750H
+(6 cores / 12 threads), 16 GB RAM, NVIDIA GTX 1060 6 GB (model-series
+specification; verify actual adapter/VRAM). The initial user observation
+was 168 of 1961 model variants after five minutes, approximately 58 minutes
+by linear extrapolation, not a completed benchmark. Available RAM was
+7.21 GB in a separate system snapshot. Optimize for bounded memory, laptop
+thermals and sustained throughput, not maximum CPU/GPU utilization.
+
+1. Measure first: phase timings for CASC reads, M2/WMO parsing, BLP/PNG,
+   DDS/Texconv, GR2, AMPHYCOL, validation and file publication. Report
+   successful/failed/cached jobs, elapsed time, moving throughput, ETA,
+   peak memory and disk usage. Benchmark the same selection and profile,
+   cold and warm cache, with actual native tools on Windows.
+2. Avoid redundant work: cache texture compression before invoking Texconv,
+   keyed by actual input bytes, format, alpha/mip settings and encoder
+   identity/version. Preserve existing texture identity and edit protection.
+   Evaluate direct BLP-to-DDS block transfer only for compatible compressed
+   formats, complete mip chains, verified orientation and alpha semantics;
+   otherwise use the validated existing conversion path.
+3. Persistent model/texture cache and crash recovery: reuse verified
+   GR2/DDS/AMPHYCOL across maps only with matching source build/content,
+   transitive dependencies, FileDataID, scale/pivot/rotation, selected
+   groups/material settings, exporter schema and native tool identities.
+   Persist successful jobs atomically with hashes and reports. Resume
+   interrupted exports and retry failed jobs only; reject corrupt/stale
+   entries, never overwrite user-edited installed assets. Bound cache
+   storage, support inspection and explicit cleanup. Keep completed
+   bundles reusable independently of the cache.
+4. Bounded parallelism: audit shared CASC, core, ExportHelper and texture
+   publication state before concurrent exports. Start with two model jobs
+   on the reference laptop, benchmark up to four, and adapt to available
+   RAM, CPU load and measured sustained throughput; reduce concurrency under
+   memory pressure or thermal throttling. Bound native subprocesses and
+   queues, maintain cancellation and per-job staging. Consider concurrent
+   GR2/collision generation and native batch interfaces after profiling.
+5. Optional GPU acceleration: evaluate CUDA/NVTT or a compatible compute
+   backend for BC3/DXT5 compression and mip generation, with GPU detection,
+   bounded VRAM and a validated CPU fallback. Benchmark actual gains on the
+   GTX 1060; do not assume acceleration from GPU core counts. Preserve
+   legacy DDS compatibility; do not switch to BC7 merely for Texconv GPU
+   support. Consider GPU terrain blending/baking only against a verified
+   rendering contract. Keep Granny and exact collision validation intact.
+6. Later coordinated native instance scaling: use one GR2/collision asset
+   for multiple instance sizes only after WorldEditor, client, Jolt and
+   compiler contracts agree on scale and transforms. Until then retain
+   exact baked scale variants; do not quantize scale silently.
+
+Acceptance gates: cold/warm timing and peak RAM comparisons on the same
+reference map; output geometry, material references, DDS alpha/mips and
+collision validation equivalent to the accepted pipeline; deterministic
+placement and property bindings; kill/restart test with no loss of
+completed verified work; cache invalidation tests for changed input,
+dependency, profile and tool; no partial publication or overwrite; GPU
+unsupported/failure fallback. Record measured gains, not promised speedups.
+No native acceleration or benchmark is claimed by this roadmap entry.
+
 ### Planned: Amphy Water System (after native terrain acceptance)
 
-Higher priority than caves or continent streaming, but do not delay the
-first terrain/DDS/TextureSet/flat-water acceptance for this work.
+After first native map acceptance and the high-priority export performance/
+recovery workstream; higher priority than caves or continent streaming.
+Do not delay the first terrain/DDS/TextureSet/flat-water acceptance.
 
 1. Source material export: reuse the existing wow.export LiquidRenderer
    resolution logic for LiquidType, LiquidMaterial, LiquidObject and
