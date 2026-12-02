@@ -745,3 +745,14 @@ native tile.raw is unaffected and remains the fallback.
 Validation: five synthetic layer/splat tests and the existing converter
 self-test passed in a JavaScript isolate. Native Node filesystem/CLI and
 Windows renderer acceptance were not run in this environment.
+
+### M4b: source material capture and shader reference
+
+Implemented separate terrain-only CASC material capture for an existing
+bundle (original diffuse/height BLPs and RGBA mip 0, WDT flag, source hashes,
+MCCV presence, per-layer UV/height metadata), and CPU material preview.
+Native pixel-shader integration, lighting/fog, Ground Effects and the layer
+painter remain open. No model reconversion required.
+
+The first material-capture milestone is an experimental data/reference step;
+no native visual parity or completed GPU integration is claimed.

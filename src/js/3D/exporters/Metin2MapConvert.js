@@ -15,12 +15,13 @@ function parseRoot(bytes){
  const out=[];
  for(const c of root.filter(c=>c.tag==="MCNK")){
  if(c.size<128)throw Error("short MCNK");
- const h=chunks(bytes,c.start+128,c.end).find(x=>x.tag==="MCVT");
+ const subs=chunks(bytes,c.start+128,c.end),h=subs.find(x=>x.tag==="MCVT"),color=subs.find(x=>x.tag==="MCCV");
+ if(color&&color.size!==145*4)throw Error("invalid MCCV vertex color size");
  if(!h||h.size!==580)throw Error("missing MCVT (split retail ADT required)");
  const a=Array.from({length:145},(_,i)=>v.getFloat32(h.start+i*4,true)+v.getFloat32(c.start+112,true));
  const x=v.getFloat32(c.start+108,true),y=v.getFloat32(c.start+104,true);
  if(![x,y,...a].every(Number.isFinite))throw Error("non-finite terrain");
- out.push({x,y,h:a,sourceIndex:out.length,indexX:v.getUint32(c.start+4,true),indexY:v.getUint32(c.start+8,true),holesLow:v.getUint16(c.start+60,true),flags:v.getUint32(c.start,true),holesHigh:Array.from(bytes.subarray(c.start+20,c.start+28))});
+ out.push({x,y,h:a,vertexColors:color?new Uint8Array(bytes.subarray(color.start,color.end)):null,sourceIndex:out.length,indexX:v.getUint32(c.start+4,true),indexY:v.getUint32(c.start+8,true),holesLow:v.getUint16(c.start+60,true),flags:v.getUint32(c.start,true),holesHigh:Array.from(bytes.subarray(c.start+20,c.start+28))});
  }
  if(out.length!==256)throw Error("expected 256 root MCNK chunks, got "+out.length);
  return out;

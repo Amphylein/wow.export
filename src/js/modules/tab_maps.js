@@ -13,6 +13,7 @@ const WDTLoader = require('../3D/loaders/WDTLoader');
 const ADTExporter = require('../3D/exporters/ADTExporter');
 const ADTLoader = require('../3D/loaders/ADTLoader');
 const { exportTerrainBundle } = require('../3D/exporters/Metin2MapExport');
+const {captureTerrainMaterials}=require('../3D/exporters/Metin2TerrainMaterials');
 const {mapCreatorArgs,waterSummary,runMapWorker}=require('../3D/exporters/Metin2MapCreator');
 const {Worker}=require('node:worker_threads');
 const ExportHelper = require('../casc/export-helper');
@@ -299,7 +300,7 @@ module.exports = {
 				<component v-if="!$core.view.mapViewerIsWMOMinimap" :is="$components.MenuButton" :options="$core.view.menuButtonMapExport" :default="$core.view.config.exportMapFormat" @change="$core.view.config.exportMapFormat = $event" :disabled="$core.view.isBusy || $core.view.mapViewerSelection.length === 0" @click="export_map"></component>
 			</div>
 
-			<div id="maps-sidebar" class="sidebar">
+			<div id="maps-sidebar" class="sidebar" :style="mapCreatorOpen ? {overflowY:\'auto\',minHeight:0} : {}">
 				<template v-if="mapCreatorOpen">
 					<span class="header">Metin2 Map Creator</span>
 					<p>Inspect an exported bundle and create a new native terrain map. Existing maps are never overwritten.</p>
@@ -307,6 +308,7 @@ module.exports = {
 						<label>Terrain bundle</label>
 						<component :is="$components.FileField" v-model="mapCreator.bundle"></component>
 						<input type="button" value="Inspect bundle" @click="run_map_creator(true)"/>
+						<input type="button" value="Capture original terrain materials (no models)" @click="capture_terrain_materials" :disabled="!mapCreator.bundle.trim()"/>
 						<div v-if="mapCreatorInspection && mapCreatorInspectedBundle === mapCreator.bundle.trim()">
 							<p>{{ mapCreatorInspection.mapSize.join(' x ') }} sectors | {{ mapCreatorInspection.textureFileDataIDs.length }} terrain textures</p>
 							<p v-if="mapCreatorInspection.legacyUVRefresh">Old bundle: corrected UV scale will be installed as a new TextureSet without re-export.</p>
@@ -413,6 +415,20 @@ module.exports = {
 		mapCreatorLiquids(){return waterSummary(this.mapCreatorInspection);}
 	},
 	methods: {
+		async capture_terrain_materials(){
+			if(this.$core.view.isBusy)return;
+			const helper=new ExportHelper(1,'Terrain material pack');helper.start();
+			try{
+				const bundle=this.mapCreator.bundle.trim();
+				if(!path.isAbsolute(bundle))throw Error('Select the existing terrain bundle directory');
+				const result=await captureTerrainMaterials({bundleRoot:bundle,casc:this.$core.view.casc,listfile,WDTLoader,BLPFile,
+					cancel:()=>{if(this.$core.view.exportCancelled)throw Error('Export cancelled');},
+					progress:(name,value,max)=>{helper.setCurrentTaskName(name);helper.setCurrentTaskMax(max);helper.setCurrentTaskValue(value);this.mapCreatorStatus=name+' '+value+'/'+max;}});
+				this.mapCreatorStatus='Material pack: '+result.directory+' | '+result.blendMode+' | '+result.textureCount+' source textures';
+				helper.mark(result.directory,true);
+			}catch(e){this.mapCreatorStatus='Error: '+e.message;helper.mark('Terrain material pack',false,e.message,e.stack);}
+			finally{helper.finish();}
+		},
 		async run_map_creator(inspect) {
 			if(this.$core.view.isBusy)return;
 			this.$core.view.isBusy++;

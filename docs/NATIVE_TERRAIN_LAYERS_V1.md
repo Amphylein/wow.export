@@ -101,3 +101,32 @@ DDS and model references are never overwritten. The map will display the
 bundle's RGB rather than any subsequent edits to the installed DDS. Normal
 repair remains strict; conflicting generated destination files and unexpected
 TextureSet mappings still fail. Then rerun the splat installer normally.
+
+## Source material capture and CPU reference (v1)
+
+In Maps → Metin2 Map Creator, enter an existing bundle path and select
+**Capture original terrain materials (no models)**. This verifies the active
+CASC WDT and split ADTs byte-for-byte against the bundle and writes a new
+sibling directory with suffix `_materials_v1`. Every referenced diffuse and
+(effective, when WDT flag 0x80 is set) height BLP is retained, with its original
+mip data plus decoded mip-0 WRG1 RGBA (12-byte header: magic, width, height,
+then row-major RGBA). Manifest records hashes, alpha/RGB-black statistics,
+source ADT identity, layer counts, UV conflicts and MCCV coverage. Older
+bundles do not record original BLP hashes, so matching ADTs alone cannot
+prove texture-build identity; capture records the actual fetched BLP hashes.
+A terrain-only palette alpha-4 correction is applied in the decoded reference.
+The original bundle, installed map and model textures remain untouched.
+
+`node tools/metin2-terrain-material-preview.cjs BUNDLE MATERIALS NEW_OUTPUT MCNK_X MCNK_Y [RESOLUTION]`
+
+Produces three diagnostic PNGs of one 32m chunk: sequential blend, selected
+WDT shader blend, and selected blend times interpolated MCCV vertex color.
+The CPU reference uses mip-0 bilinear diffuse/height sampling and clamp-to-edge
+MCAL, original per-layer UV, and the same weight normalization as
+mpv_terrain_full.fragment.shader. No external lighting/fog, no native shader
+consumer yet; the output is a reference for visual debugging, not a game screenshot.
+
+Five reference/codec tests, synthetic source WDT/MHID/MCCV scan, mocked CASC
+capture/reload, corrupt-data rejection and the existing converter self-test
+passed in an isolated JS environment. The integration test is provided for
+actual Node filesystem verification. NW.js/CASC on Windows is still pending.

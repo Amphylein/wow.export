@@ -121,3 +121,26 @@ test('explicit bundle recovery keeps edited installed DDS and enables splat inst
   assert.deepEqual(install(f.bundle,out,f.ymir,()=>{}),{installed:0,sectors:4});
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('terrain material capture verifies CASC source identity and keeps original bundle untouched',async()=>{
+ const {captureTerrainMaterials,loadTerrainMaterials}=require('../src/js/3D/exporters/Metin2TerrainMaterials');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-material-capture-'));
+ try{
+  const f=fixture(root),manifestPath=path.join(f.bundle,'terrain-bundle.json'),manifest=JSON.parse(fs.readFileSync(manifestPath,'utf8'));
+  manifest.mapDir='kalimdor';manifest.tiles=[0];fs.writeFileSync(manifestPath,JSON.stringify(manifest));
+  const raw=name=>fs.readFileSync(path.join(f.bundle,'raw',name));
+  const wdt=raw('kalimdor.wdt'),adt=raw('kalimdor_0_0.adt'),tex=raw('kalimdor_0_0_tex0.adt');
+  class WDTLoader{constructor(){this.entries=[{rootADT:100,tex0ADT:101}];}async load(){}}
+  class BLPFile{constructor(){this.width=1;this.height=1;this.encoding=3;this.alphaDepth=8;this.alphaEncoding=0;this.mapCount=1;}toUInt8Array(){return Uint8Array.from([11,22,33,44]);}}
+  const casc={getFileByName:async()=>({raw:wdt}),getFile:async id=>({raw:({100:adt,101:tex,7:Buffer.from('synthetic BLP')})[id]})};
+  const args={bundleRoot:f.bundle,casc,listfile:{},WDTLoader,BLPFile};
+  await assert.rejects(()=>captureTerrainMaterials({...args,casc:{...casc,getFileByName:async()=>({raw:Buffer.from('changed')})}}),/WDT differs/);
+  const r=await captureTerrainMaterials(args);
+  assert.equal(r.directory,f.bundle+'_materials_v1');assert.equal(r.blendMode,'height-weighted');assert.equal(r.textureCount,1);
+  const loaded=loadTerrainMaterials(f.bundle,r.directory);
+  assert.deepEqual([...loaded.textures.get(7).data],[11,22,33,44]);
+  assert.deepEqual(fs.readFileSync(path.join(f.bundle,'raw','kalimdor_0_0.adt')),adt);
+  await assert.rejects(()=>captureTerrainMaterials(args),/already exists/);
+  fs.writeFileSync(path.join(r.directory,'7.rgba'),'corrupt');assert.throws(()=>loadTerrainMaterials(f.bundle,r.directory),/hash mismatch/);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
