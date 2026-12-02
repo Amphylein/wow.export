@@ -13,6 +13,8 @@ const WDTLoader = require('../3D/loaders/WDTLoader');
 const ADTExporter = require('../3D/exporters/ADTExporter');
 const ADTLoader = require('../3D/loaders/ADTLoader');
 const { exportTerrainBundle } = require('../3D/exporters/Metin2MapExport');
+const {mapCreatorArgs,waterSummary,runMapWorker}=require('../3D/exporters/Metin2MapCreator');
+const {Worker}=require('node:worker_threads');
 const ExportHelper = require('../casc/export-helper');
 const WMOExporter = require('../3D/exporters/WMOExporter');
 const M2Exporter = require('../3D/exporters/M2Exporter');
@@ -292,11 +294,46 @@ module.exports = {
 			<div class="spaced-preview-controls">
 				<input v-if="$core.view.mapViewerHasWorldModel" type="button" value="Export Global WMO" @click="export_map_wmo" :class="{ disabled: $core.view.isBusy }"/>
 				<input v-if="$core.view.mapViewerHasWorldModel" type="button" value="Export WMO Minimap" @click="export_map_wmo_minimap" :class="{ disabled: $core.view.isBusy }"/>
+				<input type="button" value="Metin2 Map Creator" :disabled="$core.view.isBusy" @click="mapCreatorOpen = !mapCreatorOpen"/>
 				<input type="button" value="Open in Map Viewer (3D)" @click="view_map" :disabled="$core.view.isBusy || !$core.view.mapViewerSelectedDir"/>
 				<component v-if="!$core.view.mapViewerIsWMOMinimap" :is="$components.MenuButton" :options="$core.view.menuButtonMapExport" :default="$core.view.config.exportMapFormat" @change="$core.view.config.exportMapFormat = $event" :disabled="$core.view.isBusy || $core.view.mapViewerSelection.length === 0" @click="export_map"></component>
 			</div>
 
 			<div id="maps-sidebar" class="sidebar">
+				<template v-if="mapCreatorOpen">
+					<span class="header">Metin2 Map Creator</span>
+					<p>Inspect an exported bundle and create a new native terrain map. Existing maps are never overwritten.</p>
+					<fieldset :disabled="$core.view.isBusy" style="border:0; padding:0; margin:0; min-width:0;">
+						<label>Terrain bundle</label>
+						<component :is="$components.FileField" v-model="mapCreator.bundle"></component>
+						<input type="button" value="Inspect bundle" @click="run_map_creator(true)"/>
+						<div v-if="mapCreatorInspection && mapCreatorInspectedBundle === mapCreator.bundle.trim()">
+							<p>{{ mapCreatorInspection.mapSize.join(' x ') }} sectors | {{ mapCreatorInspection.textureFileDataIDs.length }} terrain textures</p>
+							<p>Water layers (verify source LiquidType IDs):</p>
+							<div v-for="liquid in mapCreatorLiquids" :key="liquid.id">ID {{liquid.id}}: {{liquid.flat}} flat, {{liquid.nonFlat}} sloped, {{liquid.invalidDimensions + liquid.empty}} other skipped</div>
+							<p v-if="!mapCreatorLiquids.length">No MH2O layers found.</p>
+							<p v-if="mapCreatorInspection.modelExport">Native models in bundle: {{mapCreatorInspection.modelExport.converted}} converted, {{mapCreatorInspection.modelExport.failed}} failed. Placement is not yet supported.</p>
+						</div>
+						<label>Water IDs (blank = no water)</label>
+						<input type="text" v-model="mapCreator.waterTypes" placeholder="e.g. 2,5"/>
+						<label>Map output parent folder</label>
+						<component :is="$components.FileField" v-model="mapCreator.mapParent"></component>
+						<label>New map name</label>
+						<input type="text" v-model="mapCreator.mapName"/>
+						<label>TextureSet directory</label>
+						<component :is="$components.FileField" v-model="mapCreator.textureSets"></component>
+						<label>DDS directory (matches game texture prefix)</label>
+						<component :is="$components.FileField" v-model="mapCreator.dds"></component>
+						<label>Environment directory</label>
+						<component :is="$components.FileField" v-model="mapCreator.environmentDir"></component>
+						<label>Environment filename (.msenv)</label>
+						<input type="text" v-model="mapCreator.environment"/>
+						<input type="button" value="Create Metin2 map" :disabled="!mapCreatorInspection || mapCreatorInspectedBundle !== mapCreator.bundle.trim()" @click="run_map_creator(false)"/>
+						<input v-if="mapCreatorOutput" type="button" value="Open generated map folder" @click="open_map_creator_output"/>
+					</fieldset>
+					<p style="white-space:pre-wrap; overflow-wrap:anywhere;">{{mapCreatorStatus}}</p>
+				</template>
+
 				<span class="header">Map Display</span>
 				<label class="ui-checkbox" title="Overlay red markers where dungeon/raid encounters take place">
 					<input type="checkbox" v-model="$core.view.config.mapViewerShowEncounters"/>
@@ -355,7 +392,34 @@ module.exports = {
 		</div>
 	`,
 
+	data() {
+		return {mapCreatorOpen:false,mapCreator:{bundle:'',mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'c1.msenv',waterTypes:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:''};
+	},
+	computed: {
+		mapCreatorLiquids(){return waterSummary(this.mapCreatorInspection);}
+	},
 	methods: {
+		async run_map_creator(inspect) {
+			if(this.$core.view.isBusy)return;
+			this.$core.view.isBusy++;
+			try{
+				this.mapCreatorStatus=inspect?'Inspecting bundle...':'Creating map...';
+				if(inspect){this.mapCreatorInspection=null;this.mapCreatorInspectedBundle='';}
+				else this.mapCreatorOutput='';
+				const form={...this.mapCreator},args=mapCreatorArgs(form,inspect,path);
+				const src=process.platform==='darwin'?constants.INSTALL_PATH:path.join(constants.INSTALL_PATH,'src');
+				const result=await runMapWorker(Worker,path.join(src,'js','workers','metin2-map-convert.js'),args,p=>{this.mapCreatorStatus=p.label+' '+p.value+'/'+p.max;});
+				if(inspect){
+					this.mapCreatorInspection=result;this.mapCreatorInspectedBundle=form.bundle.trim();
+					this.mapCreator.dds=result.texturePrefix||this.mapCreator.dds;
+					this.mapCreatorStatus='Inspection complete. Choose verified water IDs and create a new map.';
+				}else{
+					this.mapCreatorOutput=result.output;this.mapCreatorStatus=result.message;
+				}
+			}catch(e){this.mapCreatorStatus='Error: '+e.message;this.$core.setToast('error',e.message,null,-1);}
+			finally{this.$core.view.isBusy--;}
+		},
+		open_map_creator_output(){if(this.mapCreatorOutput)nw.Shell.openItem(this.mapCreatorOutput);},
 		view_map() {
 			this.$core.view.mapViewerMapDir = selected_map_dir;
 			this.$core.view.mapViewerMapName = selected_map_name;
@@ -716,6 +780,11 @@ module.exports = {
 						helper.setCurrentTaskValue(value);
 					}
 				});
+				this.mapCreator.bundle=result.directory;
+				this.mapCreatorOpen=true;
+				this.mapCreatorInspection=null;
+				this.mapCreatorInspectedBundle='';
+				this.mapCreatorStatus='Bundle exported. Inspect it to create a map.';
 				const stream = this.$core.openLastExportStream();
 				try { await stream?.writeLine('METIN2_TERRAIN:' + result.directory); }
 				finally { stream?.close(); }

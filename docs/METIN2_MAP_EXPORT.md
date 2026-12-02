@@ -441,3 +441,22 @@ The cache is scoped to one bundle, not reused across source builds.
 Cross-bundle caching requires verified build, dependency and profile
 identity. Four JS regressions (including mocked batch I/O) passed in an
 isolate; native Windows export/GR2/AMPHYCOL runtime remains untested.
+
+## M2h — integrated Metin2 Map Creator
+
+The Maps tab now has a Metin2 Map Creator button. Exporting a terrain
+bundle automatically opens this panel and fills the last bundle path;
+existing bundles may also be selected. Inspect displays map dimensions,
+texture count and per-LiquidType flat/sloped/skipped layer counts. Enter
+verified water IDs (blank is dry), the new map name, asset directories
+and an existing environment filename, then Create Metin2 map. The actual
+converter is shared with the existing CLI and runs in a packaged Node
+worker, using an argument array rather than a shell command. The worker
+reports sector progress and errors; output is exclusive as before.
+Native-model bundles remain terrain-only at conversion time; no automatic
+object installation, properties or placement yet. No need to re-export
+an existing bundle just to use this GUI. Existing bundle UV values are
+unchanged. Three JS regression tests with mocked worker/path, pure converter
+self-test, syntax and BUNDLE worker packaging declarations checked in an
+isolate. Native NW.js build, worker execution and Windows editor acceptance
+are pending.
