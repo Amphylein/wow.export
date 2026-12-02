@@ -600,3 +600,23 @@ generated property remains a hard failure. Existing property files are not
 edited. This does not resolve ambiguity in older maps or protect against
 concurrent changes to the property catalogue. The pure CRC regression passed
 in a JavaScript isolate; real Node/Windows acceptance is pending.
+
+### P0: opaque native terrain diffuse textures
+
+Native terrain diffuse PNG extraction now forces alpha to 255 (BLP mask
+0b0111). Terrain DDS identity uses a separate terrain_opaque suffix;
+model alpha remains unchanged. The original ADT layer masks remain in raw
+bundle data, and native dominant texture mapping still applies. Exact WoW
+height blending remains a separate milestone.
+
+For an already installed map, close WorldEditor and run:
+
+`node tools/metin2-terrain-opacity.cjs BUNDLE MAP "D:/ymir work"`
+
+This validates the original bundle and active TextureSet, refuses edited
+installed DDS, creates separate opaque DDS without recompressing BC3 RGB
+blocks (including all mips), writes a separate TextureSet preserving UV and
+indices, and backs up then replaces only Setting.txt. Original assets and
+model textures are unchanged. Repeating the operation verifies and reuses
+the repaired set. Do not run while another process edits the map. Native
+visual verification is still required.

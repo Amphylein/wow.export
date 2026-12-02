@@ -104,8 +104,8 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
    cancel();const id=ordered[i],file='m2_source_'+id+'_rgba.png';
    progress('Extracting terrain textures',i+1,ordered.length);
    const blp=new BLPFile(await casc.getFile(id));
-   await blp.saveToPNG(path.join(dds,file),0b1111);
-   materials.push({name:'terrain_'+id,file,sourceFileDataID:id,sourceTexturePath:listfile.getByID(id)||null});
+   await blp.saveToPNG(path.join(dds,file),0b0111); // RGB intact, alpha forced to 255 for native terrain
+   materials.push({name:'terrain_'+id,file,terrainOpaque:true,sourceFileDataID:id,sourceTexturePath:listfile.getByID(id)||null});
   }
   progress('Converting terrain DDS',0,ordered.length);
   const converted=await prepare(materials,dds,label,work,cfg,cancel);

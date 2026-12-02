@@ -11,7 +11,8 @@ function sourceIdentity(material,input,format,sha){
  const original=typeof material.sourceTexturePath==='string'?material.sourceTexturePath.replace(/\\/g,'/'):null;
  if(Number.isSafeInteger(id)&&id>0&&id<=0xffffffff){
   const basename=(original?.split('/').pop()||'wow_texture').replace(/\.blp$/i,'').toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,100)||'wow_texture';
-  return {base:basename+'_'+id+(format==='BC3_UNORM'?'':'_bgra8'),identity:'wow:'+id+':'+format,sourceFileDataID:id,sourceTexturePath:original};
+  const role=material.terrainOpaque===true?'_terrain_opaque':'';
+  return {base:basename+'_'+id+(format==='BC3_UNORM'?'':'_bgra8')+role,identity:'wow:'+id+':'+format+role,sourceFileDataID:id,sourceTexturePath:original};
  }
  return {base:'m2tex_'+sha,identity:'generated:'+sha+':'+format,sourceFileDataID:null,sourceTexturePath:null};
 }

@@ -549,4 +549,4 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(!mapping)log("Height-only: template textures retained.");
  return {output,mapSize:[g.countX,g.countY],holesFilled:g.holes,message,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
 }
-module.exports={runConverter,selftest};
+module.exports={runConverter,selftest,readBundle,validateBundleTextureSet};

@@ -30,9 +30,9 @@ function fixture(outputRoot){
   listfile:{getByFilename:()=>0,getByID:id=>'world/terrain/grass_'+id+'.blp'},
   WDTLoader:class{async load(){this.entries=[{rootADT:101,tex0ADT:102},{rootADT:103,tex0ADT:104}];}},
   ADTLoader:class{loadTex(){this.texChunks=Array.from({length:256},()=>({layers:[{textureId:0}]}));this.diffuseTextureFileDataIDs=[123];}},
-  BLPFile:class{async saveToPNG(file){await fs.writeFile(file,'png');}},
+  BLPFile:class{async saveToPNG(file,mask){assert.equal(mask,0b0111);await fs.writeFile(file,'png');}},
   prepare:async(materials,dir,stem,work,config)=>{
-   assert.equal(materials.length,1);assert.equal(config.metin2DDSFormat,'BC3_UNORM');assert.equal(config.metin2WriteDDS,true);
+   assert.equal(materials.length,1);assert.equal(materials[0].terrainOpaque,true);assert.equal(config.metin2DDSFormat,'BC3_UNORM');assert.equal(config.metin2WriteDDS,true);
    const name='grass_123.dds';await fs.writeFile(path.join(work,name),'fake-dds');
    return {materials:[{...materials[0],gr2Texture:config.metin2TexturePrefix+'/'+name}],files:[name],details:[],roots:[],entries:[]};
   },
