@@ -41,11 +41,17 @@ function parseTextures(bytes,big){
  const ids=Array.from({length:mdid.size/4},(_,i)=>v.getUint32(mdid.start+i*4,true));
  const mtxp=root.find(c=>c.tag==="MTXP");
  if(mtxp&&mtxp.size%16)throw Error("invalid MTXP material records");
- const scales=ids.map((_,i)=>8/2**((mtxp&&i<mtxp.size/16?v.getUint32(mtxp.start+i*16,true)&0xf0:0)>>4));
+ const mhid=root.find(c=>c.tag==="MHID");
+ if(mhid&&mhid.size%4)throw Error("invalid MHID");
+ const params=ids.map((_,i)=>{
+  const p=mtxp&&i<mtxp.size/16?mtxp.start+i*16:null;
+  return {materialFlags:p===null?0:v.getUint32(p,true),heightScale:p===null?0:v.getFloat32(p+4,true),heightOffset:p===null?1:v.getFloat32(p+8,true),heightFileDataID:mhid&&i<mhid.size/4?v.getUint32(mhid.start+i*4,true):0};
+ });
+ const scales=params.map(p=>8/2**((p.materialFlags&0xf0)>>4));
  const out=root.filter(c=>c.tag==="MCNK").map(c=>{
  const subs=chunks(bytes,c.start,c.end),l=subs.find(c=>c.tag==="MCLY"),a=subs.find(c=>c.tag==="MCAL");
  if(!l||!l.size||l.size%16)throw Error("invalid MCLY");
- const layers=Array.from({length:l.size/16},(_,i)=>{const p=l.start+i*16,textureIndex=v.getUint32(p,true),id=ids[textureIndex];if(!id)throw Error("invalid texture ID");return {id,uvScale:scales[textureIndex],flags:v.getUint32(p+4,true),offset:v.getUint32(p+8,true)};});
+ const layers=Array.from({length:l.size/16},(_,i)=>{const p=l.start+i*16,textureIndex=v.getUint32(p,true),id=ids[textureIndex];if(!id)throw Error("invalid texture ID");return {id,uvScale:scales[textureIndex],...params[textureIndex],flags:v.getUint32(p+4,true),offset:v.getUint32(p+8,true),effectID:v.getInt32(p+12,true)};});
  for(let i=1;i<layers.length;i++){if(!a)throw Error("missing MCAL");const item=layers[i],end=i+1<layers.length?layers[i+1].offset:a.size;item.alpha=readAlpha(bytes.subarray(a.start,a.end),item.offset,end,!!(item.flags&512),big);}
  return layers;
  });
@@ -549,4 +555,4 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(!mapping)log("Height-only: template textures retained.");
  return {output,mapSize:[g.countX,g.countY],holesFilled:g.holes,message,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
 }
-module.exports={runConverter,selftest,readBundle,validateBundleTextureSet};
+module.exports={runConverter,selftest,readBundle,validateBundleTextureSet,chunks,parseRoot,parseTextures,makeGrid,at};

@@ -723,3 +723,25 @@ indices, and backs up then replaces only Setting.txt. Original assets and
 model textures are unchanged. Repeating the operation verifies and reuses
 the repaired set. Do not run while another process edits the map. Native
 visual verification is still required.
+
+### M4a: terrain layer interchange and native splat preparation (implemented)
+
+`node tools/metin2-terrain-layers.cjs BUNDLE NEW_OUTPUT` exports visual-only
+layer data from an existing verified bundle into a separate directory.
+No models, properties, original terrain, or installed map files are changed.
+The current native renderer does not read these files yet.
+
+Each sector has WLAY (ordered MCNK records, original 64x64 decoded MCAL,
+source diffuse and height IDs, MCLY flags/effect, MTXP flags/height parameters,
+UV frequency) and WSPL (258x258 8-bit native alpha planes with one-cell
+neighbor gutters). The manifest records source and output SHA-256, native
+map origin, dimensions and texture index mapping. WLAY and WSPL binary
+contracts are documented in docs/NATIVE_TERRAIN_LAYERS_V1.md. Ordinary
+sequential blending matches the map-viewer legacy shader; height-aware
+shader uses a different formula and is not implemented. Repeated diffuse
+IDs are merged only in WSPL; WLAY retains all ordered layers. Existing
+native tile.raw is unaffected and remains the fallback.
+
+Validation: five synthetic layer/splat tests and the existing converter
+self-test passed in a JavaScript isolate. Native Node filesystem/CLI and
+Windows renderer acceptance were not run in this environment.

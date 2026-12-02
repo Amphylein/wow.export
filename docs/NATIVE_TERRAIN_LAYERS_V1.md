@@ -1,0 +1,64 @@
+# Native terrain layer interchange v1
+
+Read-only exporter output; no native consumer implemented yet. A separate
+directory is generated from a complete rectangular 96-scale bundle.
+Do not place it into a map and expect rendering to change.
+
+## Binary layout
+
+All numbers little endian. Sector directory name is X*1000+Y, six digits.
+Each sector corresponds to 8x8 MCNKs, 25600 cm square.
+
+WLAY header (16 bytes): ASCII WLAY (4), uint16 version=1, sector X, sector Y,
+chunk count=64, mask width=64, reserved=0. Row-major chunks (Y outer):
+uint8 local X, local Y, layer count (1..8), reserved. Ordered layer records
+(36 bytes): uint32 diffuse FileDataID; uint8 native texture index (1..255),
+mask present (0 for base, 1 otherwise), uint16 reserved; float32 UV frequency;
+uint32 MCLY flags; int32 effect ID; uint32 MTXP flags; uint32 MHID height
+FileDataID (0 absent); float32 height scale and height offset. Immediately
+follow each nonbase record with 4096 decoded MCAL bytes (row-major). Base
+alpha implicit 255. Per-layer UV and metadata remain distinct even if
+diffuse IDs repeat. Missing MTXP defaults to flags 0, scale 0, offset 1;
+missing MHID to 0. No height samples or BLP height channels exported here.
+
+WSPL header (16 bytes): ASCII WSPL, uint16 version=1, sector X, sector Y,
+width=258, height=258, plane count. Each plane: uint8 native index,
+3 zero reserved bytes, then 66564 bytes row-major conditional alpha.
+Planes sorted ascending index. Samples use the same local XY as tile.raw:
+pixel (1,1) is first 1m cell center; pixel 0 and 257 are gutters, sampled
+from the neighboring sector or clamped at outer map boundaries. The
+source 64x64 mask is reduced by averaging final sequential blend
+contributions over each 2x2 group. No height-aware blending applied.
+For ascending native index i, given normalized contribution w_i,
+conditional alpha = w_i / sum(w_j for j<=i), rounded to byte (0 if w_i=0).
+This reconstructs the ordinary legacy shader blend up to quantization,
+assuming draw order and texture sampling match. Lowest present contribution
+has alpha 255. Absent planes have zero alpha. Source repeated IDs are
+merged in WSPL; conflicting per-chunk UV cannot be represented by this
+native approximation. WLAY retains them.
+
+## Native integration contract
+
+Read-only source review: AC_work main 74fa1d6242e2f790ec6e9ffc70b092fb0b9823da,
+GameLib/AreaTerrain.cpp BuildSplatAlphaMap, RAW_CountTiles,
+RAW_GenerateSplat, PrepareSplatsForStreaming and CommitPreparedSplats;
+GameLib/MapOutdoorRenderHTP.cpp ascending texture passes.
+Existing engine derives splats from tile.raw. To consume WSPL, validate
+manifest identity/index mapping and sector/hash/size/headers, stage the
+planes through existing AddTexture32 path on the render thread, derive
+TileCount and PatchTileCount coverage from nonzero alpha (including
+gutter/filter support), not only dominant tile.raw. Ensure first active
+pass is opaque, later passes use supplied alpha, texture transforms
+and sampling align, and splat budget does not truncate needed layers.
+Both synchronous and streaming loaders and editor save/reopen need
+support. Missing/invalid sidecar must not partially replace legacy splats;
+explicit diagnostic and safe legacy fallback. Do not silently drop imported
+data during painting: first treat sidecars as read-only, then implement
+layer editing and persistence. Legacy tile.raw remains untouched for
+compatibility; physics and server attributes are independent.
+
+Test real native rendering against source preview for 2+ layers, repeated
+IDs, cross-sector gutters, opaque ground, texture-set index mapping,
+patch culling, streaming, old maps, and performance. Height-aware
+blending and vertex tint are later work; modern viewer shader uses
+height-dependent weighting, unlike the ordinary legacy sequential shader.
