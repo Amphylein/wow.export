@@ -295,6 +295,44 @@ non-flat, empty, invalid dimensions and dry ADTs) passed in a JavaScript
 isolate. Native Node CLI and real Windows/CASC/Texconv/WorldEditor
 acceptance were not run in this development environment.
 
+### Planned: Amphy Water System (after native terrain acceptance)
+
+Higher priority than caves or continent streaming, but do not delay the
+first terrain/DDS/TextureSet/flat-water acceptance for this work.
+
+1. Source material export: reuse the existing wow.export LiquidRenderer
+   resolution logic for LiquidType, LiquidMaterial, LiquidObject and
+   LiquidTypeXTexture (including build-dependent texture path fallbacks).
+   Export supported BLP assets to DDS with source identity and provenance;
+   preserve material parameters, UV/scroll animation, and MH2O type and
+   depth data. Resolve area-dependent river/ocean colors and shallow/deep
+   opacity from LightData/LightParams and the relevant scene lighting.
+   Record unsupported or missing data explicitly. Use existing renderer
+   capabilities for the first visual approximation; do not claim exact
+   retail WoW shader reproduction.
+2. Native WaterSet: agree a versioned optional per-map material table and
+   per-water-cell or equivalent spatial material assignment, independent
+   of water height indices. Keep water.wtr and the default legacy
+   30-frame DDS animation compatible for maps without the extension.
+   Support multiple materials at the same elevation and within one map:
+   ocean, river/lake, murky swamp, icy water, lava and slime where source
+   data supports them. Preserve animated textures, tint, depth-dependent
+   opacity, UV scale and scroll parameters. Coordinate with client and
+   WorldEditor owners; batch by material and share texture resources.
+   Add an ImGui material editor with preview, painting, save/reopen and
+   default fallback. Keep gameplay hazards separate from visual materials.
+3. Optional modern HLSL shader: normal maps, Fresnel, reflections,
+   refraction, shore foam, waves and underwater effects; profile GPU cost
+   and provide a legacy fallback. This is a separate rendering milestone.
+
+Acceptance: compare a clear coastal/river scene and a murky swamp scene
+against the corresponding WoW build, including mixed materials on one
+map at identical heights, depth/opacity, texture paths, animation,
+editor save/reopen and legacy-map compatibility. Add synthetic material
+mapping and missing-asset regression tests before native client/editor
+validation. No implementation or native visual test is implied by this
+roadmap entry.
+
 ### Deferred: caves and multilevel terrain
 
 Only after a complete terrain/DDS/TextureSet/water import has passed native
