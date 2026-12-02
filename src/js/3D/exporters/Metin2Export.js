@@ -186,7 +186,8 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
   if(!config.metin2IncludeDoodads||!config.metin2WriteGr2||!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim())throw Error('Animated WMO doodads require baked doodads and native GR2');
   const combined=require('./Metin2WmoRig').combineWmoRig(obj,selected,t,obj.metin2DoodadRigs||[]);
   rig=combined.rig;metadata={...metadata,wmoRig:combined.report,...(rig?{rig:rig.report}:{})};
-  if(rig&&((config.metin2Billboards&&obj.meshes.some(m=>m.metin2BillboardParts))||(config.metin2Particles&&Object.values(metadata.sourceParticleModels||{}).some(m=>m.records?.length))))throw Error('Animated WMO v1 cannot combine weighted rig with embedded billboard/particle effects; use separate export or disable these options');
+  // M2RIG 3 keeps identity-root meshes rigid, including static billboards and FX carriers.
+  // Emitter-bearing and billboard-weighted doodads are never admitted to the moving rig.
  }
  const originalMaterials=(materials||[]).slice();
  let particles=[];
@@ -312,7 +313,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    sourceMeasurement,renderBoundsCm:t.boundsCm,renderDimensionsCm:targetDimensionsCm,renderHeightCm:targetDimensionsCm[2],collisionVertices:collision.vertices,collisionTriangles:collision.triangles,
    amphycolWritten:useGenerator,validation,geometryBudgetCm:useGenerator?0.01:null,
    groups:parts.map(({vertices,indices,...rest})=>({...rest,selectedTriangles:indices.length/3})),
-   warnings:[platformManifest?'Explicit original platform collision split; .platform.amphycol needs a separate kinematic body. Do not load it as stationary map collision.':rig?'Native skeletal animation; collision is static rest pose and must not be used as moving collision.':'Static render geometry; optional embedded material, billboard and plane-particle runtime. No skeletal animation export.',
+   warnings:[platformManifest?'Explicit original platform collision split; .platform.amphycol needs a separate kinematic body. Do not load it as stationary map collision.':rig?.report.wmoAmbient?'Animated collision-free WMO decoration; original stationary collision unchanged.':rig?'Native skeletal animation; collision is static rest pose and must not be used as moving collision.':'Static render geometry; optional embedded material, billboard and plane-particle runtime. No skeletal animation export.',
     'Original selected triangles, not proof of WoW/Metin2 movement equivalence.',
     'AMPHYCOL CLI currently assigns combined Ground/Blocker roles; source face semantics are not equivalent.',
     'Generator height and false-walkable/blocked fields may be unmeasured. Use the export report for coverage.',

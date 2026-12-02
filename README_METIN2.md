@@ -697,7 +697,8 @@ source bones and two million keys). Existing CArea motion-0 playback is reused.
 Doodads with original collision, external SKEL, unsupported tracks, or ambiguous
 loop/budget cases remain static with explicit source.wmoRig.skipped diagnostics.
 No moving collision is created or removed. If no eligible instances remain, the
-asset uses the unchanged static pipeline. The first implementation cannot combine
-an animated WMO with actual embedded billboard/particle data; those FX options
-must be disabled for such a rig export. Ordinary static FX exports are unchanged.
-This uses the existing M2RIG 1 native protocol; no new native converter API.
+asset uses the unchanged static pipeline. M2RIG 3 preserves root-only geometry as rigid meshes, so the existing static
+billboard and particle paths remain available in the same WMO. Emitter-bearing
+and billboard-weighted instances stay static until bone-bound FX are supported.
+Rebuild the native converter; standalone M2 and elevator protocols 1/2 retain
+their previous weighted-mesh policy. Static collision is unchanged.

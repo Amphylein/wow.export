@@ -36,11 +36,13 @@ struct Rig {
     RigPlatformData platform;
     std::vector<std::array<float,4>> platformKeys;
     std::string platformPayload;
+    unsigned protocol=1;
     static constexpr size_t MaxKeys=2000000;
     explicit Rig(const fs::path& path) {
         auto f=input(path);f.imbue(std::locale::classic());
         std::string magic;unsigned version=0,n=0,v=0,a=0;
-        require(bool(f>>magic>>version>>n>>v>>a)&&magic=="M2RIG"&&(version==1||version==2)&&n>=1&&n<=255&&v>=1&&v<=1000000&&a>=1&&a<=128,"invalid rig header");
+        require(bool(f>>magic>>version>>n>>v>>a)&&magic=="M2RIG"&&(version==1||version==2||version==3)&&n>=1&&n<=255&&v>=1&&v<=1000000&&a>=1&&a<=128,"invalid rig header");
+        protocol=version;
         names.resize(n+1);pivots.resize(n+1);bones.resize(n+1);weights.resize(v);clips.resize(a);
         names[0]=RootName;
         for(unsigned i=1;i<=n;++i){
@@ -231,11 +233,14 @@ struct Rig {
             const auto& b=skeleton->Bones[i];require(b.Name&&names[i]==b.Name&&b.ParentIndex==bones[i].ParentIndex,"native bone hierarchy mismatch");
             for(int j=0;j<3;++j)require(b.LocalTransform.Position[j]==bones[i].LocalTransform.Position[j]&&b.InverseWorld4x4[3][j]==-pivots[i][j],"native bind pose mismatch");
         }
-        require(got->MeshCount>0&&got->Meshes&&got->Meshes[0],"native weighted mesh missing");
+        require(got->MeshCount>0&&got->Meshes,"native rig meshes missing");
+        const granny_mesh* weighted=nullptr;
+        for(int i=0;i<got->MeshCount;++i)if(got->Meshes[i]&&!GrannyMeshIsRigid(got->Meshes[i])){weighted=got->Meshes[i];break;}
+        require(weighted!=nullptr,"native weighted mesh missing");
         {
             std::unique_ptr<granny_local_pose,decltype(&GrannyFreeLocalPose)> rest(GrannyNewLocalPose(count(bones.size())),GrannyFreeLocalPose);
             require(bool(rest),"native rest pose creation failed");
-            verifySkinning(skeleton,got->Meshes[0],rest.get(),true);
+            verifySkinning(skeleton,weighted,rest.get(),true);
         }
         for(size_t i=0;i<clips.size();++i){
             const auto& expected=clips[i];auto* a=got->Animations[i];
@@ -278,7 +283,7 @@ struct Rig {
             GrannySetControlRawLocalClock(control.get(),middle);
             require(GrannySampleSingleModelAnimation(instance,control.get(),0,count(bones.size()),pose.get()),"native animation midpoint sample failed");
             checkPose(middle);
-            if(i==0)verifySkinning(skeleton,got->Meshes[0],pose.get(),false);
+            if(i==0)verifySkinning(skeleton,weighted,pose.get(),false);
         }
     }
 };

@@ -40,6 +40,11 @@ function combineWmoRig(obj,selected,t,descriptors){
   try{
    if(!d.m2.collisionIndices||!d.m2.collisionPositions)throw Error('Missing original collision data');
    if(d.m2.collisionIndices.length)throw Error('Original collision present; moving collision not supported for embedded doodads');
+   // Particle/ribbon emitters currently have static model-space placement.
+   // Preserve the original static effect path rather than detach an effect
+   // from a moving skeleton. Bone-bound emitters are a separate milestone.
+   const fx=d.m2.metin2EmitterHeaders;
+   if((fx&&(fx.particles!==0||fx.ribbons!==0))||d.m2.metin2ParticleDefinitions?.records?.length)throw Error('Emitter-bearing or unknown FX hierarchy; retained static');
    if(d.loadError)throw Error(d.loadError);
    if(!d.m2.bones?.length)throw Error('No source bones');
    const indices=[...new Set(d.indices)].sort((a,b)=>a-b);
@@ -48,7 +53,9 @@ function combineWmoRig(obj,selected,t,descriptors){
    const ct={scale:t.scale*d.instance.scale,point:(...v)=>t.point(...transform.point(...v)),normal:(...v)=>t.normal(...transform.normal(...v))};
    const result=makeRig(d.m2,indices,ct,{structured:true,ambientOnly:true});
    const data=result.data;
-   const clip=data.clips.find(c=>c.tracks.every(keys=>samePose(keys[0],keys.at(-1)))&&c.tracks.some(keys=>keys.some(k=>!samePose(k,keys[0]))));
+   const influenced=new Set();
+   for(const weight of data.weights)for(let k=0;k<4;k++)if(weight[k])for(let b=weight[k+4];b>0;b=data.bones[b-1].parent)influenced.add(b-1);
+   const clip=data.clips.find(c=>c.tracks.every(keys=>samePose(keys[0],keys.at(-1)))&&[...influenced].some(i=>c.tracks[i].some(k=>!samePose(k,c.tracks[i][0]))));
    if(!clip)throw Error('No seamless moving idle or global sequence');
    if(bones.length+data.bones.length>MAX_BONES)throw Error('Combined bone budget exceeded');
    const period=milliseconds(clip.duration);
@@ -71,7 +78,7 @@ function combineWmoRig(obj,selected,t,descriptors){
  const report={version:1,mode:'wmo-collision-free-ambient',animatedInstances:accepted.length,skipped,instances:accepted.map(a=>({instanceIndex:a.instanceIndex,fileDataID:a.fileDataID,firstRigBoneIndex:a.boneOffset+1,sourceBoneCount:a.sourceBoneCount,sourceClip:a.clip.name,sourceDurationSeconds:a.period/1000})),durationSeconds:combined/1000,collision:'static-original-unmodified'};
  if(!accepted.length)return {rig:null,report};
  const weights=used.map(i=>weightsByVertex.get(i)||[255,0,0,0,0,0,0,0]);
- const lines=['M2RIG 1',[bones.length,weights.length,1].join(' ')];
+ const lines=['M2RIG 3',[bones.length,weights.length,1].join(' ')];
  for(const b of bones)lines.push([b.parent,...b.pivot].join(' '));
  for(const weight of weights)lines.push(weight.join(' '));
  lines.push('M2_-1_0 '+combined/1000);
@@ -80,6 +87,6 @@ function combineWmoRig(obj,selected,t,descriptors){
   const keys=repeatTrack(track,a.period,combined);keyCount+=keys.length;
   lines.push(String(keys.length));for(const key of keys)lines.push(key.join(' '));
  }
- return {report,rig:{text:lines.join('\n')+'\n',platform:null,report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,vertexCount:weights.length,animationCount:1,clips:[{name:'M2_-1_0',duration:combined/1000}],keyCount,collision:'static-original-unmodified',wmoAmbient:true}}};
+ return {report,rig:{text:lines.join('\n')+'\n',platform:null,report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,vertexCount:weights.length,animationCount:1,clips:[{name:'M2_-1_0',duration:combined/1000}],keyCount,collision:'static-original-unmodified',wmoAmbient:true,rigProtocol:3}}};
 }
 module.exports={combineWmoRig};
