@@ -356,7 +356,7 @@ class WMOExporter {
 	 * @param {ExportHelper} helper
 	 * @param {Array} fileManifest
 	 */
-	async exportAsOBJ(out, helper, fileManifest, split_groups = false, metin2Profile = false) {
+	async exportAsOBJ(out, helper, fileManifest, split_groups = false, metin2Profile = false, nativeScaleOverride = undefined) {
 		if (metin2Profile && split_groups)
 			throw new Error('Metin2 static export requires combined WMO groups; disable Split WMO Groups');
 		if (split_groups) {
@@ -699,7 +699,7 @@ class WMOExporter {
 					instanceReport.push({instanceIndex:i,fileDataID:id,position:instance.position,rotation:instance.rotation,scale:instance.scale,sourceFx:require('../loaders/M2FxInventory').summarizeM2Fx(model.m2)});
 				}
 			}
-			const files = await Metin2Export.exportStatic(out, render, parts, config, helper,
+			const files = await Metin2Export.exportStatic(out, render, parts, nativeScaleOverride===undefined?config:{...config,metin2Scale:nativeScaleOverride}, helper,
 				{ type: 'WMO', fileDataID: wmo.fileDataID, doodadInstances:instanceReport, sourceParticleModels, warnings: ['Selected M2 doodads are baked only when enabled and referenced by selected collision groups. Liquids and the ordinary placement CSV are not transformed. Do not mix the ordinary CSV with the baked Metin2 model.'] },materials);
 			for (const file of files) fileManifest?.push({ type: 'METIN2', fileDataID: wmo.fileDataID, file });
 		}

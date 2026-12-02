@@ -717,7 +717,7 @@ class M2Exporter {
 	 * @param {ExportHelper} helper
 	 * @param {Array} fileManifest
 	 */
-	async exportAsOBJ(out, exportCollision = false, helper, fileManifest, metin2Profile = false) {
+	async exportAsOBJ(out, exportCollision = false, helper, fileManifest, metin2Profile = false, nativeScaleOverride = undefined) {
 		await this.m2.load();
 		const skin = await this.m2.getSkin(0);
 
@@ -907,7 +907,7 @@ class M2Exporter {
 			fileManifest?.push({ type: 'PHYS_OBJ', fileDataID: this.fileDataID, file: phys.out });
 		}
 		if (metin2Profile) {
-			const files = await Metin2Export.exportStatic(out, obj, Metin2Export.m2Collision(this.m2), config, helper,
+			const files = await Metin2Export.exportStatic(out, obj, Metin2Export.m2Collision(this.m2), nativeScaleOverride===undefined?config:{...config,metin2Scale:nativeScaleOverride}, helper,
 				{ type: 'M2', fileDataID: this.fileDataID, sourceFx:require('../loaders/M2FxInventory').summarizeM2Fx(this.m2), sourceParticles:require('../loaders/M2ParticleDefinitions').particleSource(this.m2), warnings: ['Collision is the original model collision, independent of the selected visual geosets.'] },mtl.materials);
 			for (const file of files) fileManifest?.push({ type: 'METIN2', fileDataID: this.fileDataID, file });
 		}

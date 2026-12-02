@@ -28,13 +28,21 @@ test('convert once per unique model, clean failures, preserve successful assets'
  const dirs=new Set(),data=new Map(),calls=[];
  const io={mkdir:async p=>{if(dirs.has(p))throw Error('exists');dirs.add(p);},readFile:async p=>{if(!data.has(p))throw Error('missing');return data.get(p);},lstat:async p=>({isFile:()=>data.has(p),size:1}),rm:async p=>{dirs.delete(p);for(const k of data.keys())if(k.startsWith(p+'/'))data.delete(k);}};
  const join=(...a)=>a.join('/');
- const r=await exportMapModels(inv,{io,join,root:'models',convert:async(j,out)=>{
+ const r=await exportMapModels(inv,{io,join,root:'models',hash:v=>'digest:'+v,convert:async(j,out)=>{
   calls.push(j.key);const stem=out.replace(/\.obj$/,'.metin2');
   data.set(stem+'.gr2','gr2');
   if(j.type==='WMO')throw Error('native failure');
   data.set(stem+'.collision.json',JSON.stringify(report(j,0)));
  }});
  assert.deepEqual(calls,['M2:17','WMO:17']);assert.equal(r.converted,1);assert.equal(r.failed,1);
- assert.equal(r.assets[0].collision,'no-source-collision');assert.equal(r.assets[1].status,'failed');
+ assert.equal(r.assets[0].collision,'no-source-collision');assert.equal(r.assets[0].gr2Sha256,'digest:gr2');assert.equal(r.assets[0].amphycolSha256,null);assert.equal(r.assets[1].status,'failed');
  assert.equal(dirs.has('models/wmo_17'),false);assert.equal(dirs.has('models/m2_17'),true);
+});
+
+test('exact source scale variants are deduplicated and validated',()=>{
+ const jobs=modelJobs({version:1,assets:[item],placements:[{...item,scaleRaw:512},{...item,scaleRaw:512},{...item,scaleRaw:1024},{...item,scaleRaw:0}]});
+ assert.equal(jobs.length,2);assert.equal(jobs[0].key,'M2:17:512');assert.equal(jobs[0].scale,48);
+ assert.equal(jobs[1].key,'M2:17');assert.equal(jobs[1].scale,96);
+ assert.equal(checkModelReport(jobs[0],{...report(jobs[0]),scale:48}),'generated');
+ assert.throws(()=>checkModelReport(jobs[0],report(jobs[0])),/transform/);
 });

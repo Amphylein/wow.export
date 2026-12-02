@@ -14,8 +14,12 @@ function mapCreatorArgs(form,inspect,path){
  if(!/^[a-z0-9_-]{1,48}$/i.test(name))throw Error('Map name must contain 1–48 letters, digits, underscores or hyphens');
  const absolute=(value,label)=>{const s=String(value||'').trim();if(!path.isAbsolute(s))throw Error('Select an absolute '+label+' directory');return s;};
  const environment=String(form.environment||'').trim();
- if(!/^[a-z0-9_.-]+\.msenv$/i.test(environment))throw Error('Select an existing .msenv filename');
- args.push('--out',path.join(absolute(form.mapParent,'map output'),name),'--textureset-dir',absolute(form.textureSets,'TextureSet'),'--environment-dir',absolute(form.environmentDir,'environment'),'--environment',environment);
+ args.push('--out',path.join(absolute(form.mapParent,'map output'),name),'--textureset-dir',absolute(form.textureSets,'TextureSet'));
+ if(environment){
+  if(!/^[a-z0-9_.-]+\.msenv$/i.test(environment))throw Error('Select an existing .msenv filename');
+  args.push('--environment-dir',absolute(form.environmentDir,'environment'),'--environment',environment);
+ }
+ if(form.installModels)args.push('--ymir-root',absolute(form.ymirRoot,'Ymir Work'),'--property-dir',absolute(form.propertyDir,'Property'));
  if(String(form.dds||'').trim())args.push('--dds-dir',absolute(form.dds,'DDS'));
  return args;
 }

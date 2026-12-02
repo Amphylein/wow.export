@@ -22,3 +22,12 @@ test('worker progress and success are delivered; failure rejects',async()=>{
  const progress=[];assert.deepEqual(await runMapWorker(FakeWorker,'worker',['ok'],p=>progress.push(p.value)),{output:'done'});assert.deepEqual(progress,[1]);
  await assert.rejects(runMapWorker(FakeWorker,'worker',['fail']),/bad bundle/);
 });
+
+test('optional environment omits both arguments and native install requires explicit folders',()=>{
+ const args=mapCreatorArgs({...form,environment:'',environmentDir:''},false,path);
+ assert.equal(args.includes('--environment'),false);assert.equal(args.includes('--environment-dir'),false);
+ assert.throws(()=>mapCreatorArgs({...form,environment:'bad.txt'},false,path),/msenv/);
+ assert.throws(()=>mapCreatorArgs({...form,installModels:true,ymirRoot:'D:/ymir work',propertyDir:''},false,path),/Property/);
+ const n=mapCreatorArgs({...form,environment:'',installModels:true,ymirRoot:'D:/ymir work',propertyDir:'C:/WorldEditor/Property'},false,path);
+ assert.equal(n[n.indexOf('--property-dir')+1],'C:/WorldEditor/Property');
+});

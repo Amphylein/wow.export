@@ -1,0 +1,76 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
+const {runConverter}=require('../src/js/3D/exporters/Metin2MapConvert');
+const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+function chunk(tag,bytes){
+ const h=Buffer.alloc(8);h.write(tag.split('').reverse().join(''));h.writeUInt32LE(bytes.length,4);return Buffer.concat([h,bytes]);
+}
+function fixture(root){
+ const bundle=path.join(root,'bundle'),ymir=path.join(root,'ymir'),property=path.join(root,'editor','Property'),sets=path.join(ymir,'textureset'),ddsDir=path.join(ymir,'terrain','wow'),prefix='d:/ymir work/terrain/wow';
+ const folder='m2_17_s512',stem='tree_17_s512.metin2',dir=path.join(bundle,'objects','models',folder);
+ for(const p of [path.join(bundle,'raw'),path.join(bundle,'dds'),path.join(bundle,'textureset'),dir,ymir,property])fs.mkdirSync(p,{recursive:true});
+ const write=(file,b)=>fs.writeFileSync(file,b);
+ const ver=Buffer.alloc(4);ver.writeUInt32LE(18,0);
+ const roots=[chunk('MVER',ver)],texs=[chunk('MVER',ver)];
+ const mdid=Buffer.alloc(4);mdid.writeUInt32LE(7,0);texs.push(chunk('MDID',mdid));
+ const mtxp=Buffer.alloc(16);mtxp.writeUInt32LE(0x10,0);texs.push(chunk('MTXP',mtxp));
+ for(let y=0;y<16;y++)for(let x=0;x<16;x++){
+  const h=Buffer.alloc(128);h.writeUInt32LE(x,4);h.writeUInt32LE(y,8);h.writeFloatLE(-y*100/3,104);h.writeFloatLE(-x*100/3,108);h.writeFloatLE(20,112);
+  roots.push(chunk('MCNK',Buffer.concat([h,chunk('MCVT',Buffer.alloc(580))])));
+  texs.push(chunk('MCNK',chunk('MCLY',Buffer.alloc(16))));
+ }
+ write(path.join(bundle,'raw','kalimdor_0_0.adt'),Buffer.concat(roots));
+ write(path.join(bundle,'raw','kalimdor_0_0_tex0.adt'),Buffer.concat(texs));
+ const flags=Buffer.alloc(4);flags.writeUInt32LE(0x84,0);write(path.join(bundle,'raw','kalimdor.wdt'),chunk('MPHD',flags));
+ const dds=Buffer.alloc(144);dds.write('DDS ');dds.writeUInt32LE(124,4);dds.writeUInt32LE(1,12);dds.writeUInt32LE(1,16);dds.writeUInt32LE(1,28);dds.writeUInt32LE(32,76);dds.write('DXT5',84);
+ const terrainTex={sourceFileDataID:7,file:'grass_7.dds',sha256:hash(dds),format:'BC3_UNORM',width:1,height:1,mips:1};
+ write(path.join(bundle,'dds',terrainTex.file),dds);
+ const oldSet=['TextureSet','TextureCount 1','Start Texture001','"'+prefix+'/'+terrainTex.file+'"','    1.000000','    1.000000','0','0','1','0','0','End Texture001',''].join('\r\n');
+ write(path.join(bundle,'textureset','old.txt'),oldSet);write(path.join(bundle,'texture-map.json'),JSON.stringify({7:1}));
+ const asset={type:'M2',fileDataID:17,key:'M2:17:512',folder,stem:'tree_17_s512',scaleRaw:512,scale:48,status:'converted',gr2:folder+'/'+stem+'.gr2',amphycol:folder+'/'+stem+'.amphycol',report:folder+'/'+stem+'.collision.json',collision:'generated',dds:[]};
+ const base=51200/3,placement={type:'M2',fileDataID:17,uniqueId:1,scaleRaw:512,position:[base+100,25,base+100],rotation:[0,180,0]};
+ const inventory={version:1,assets:[{type:'M2',fileDataID:17}],placements:[placement],unresolved:[],conflicts:[]};
+ const texture={...terrainTex,file:'tree_17.dds'};delete texture.sourceFileDataID;
+ asset.dds=[{file:folder+'/'+texture.file,sha256:texture.sha256}];
+ const report={version:2,source:{type:'M2',fileDataID:17},units:'centimetres',axis:'Z-up',scale:48,pivotMode:'original',rotationDegreesXYZ:[0,0,0],gr2:{backend:'granny-sdk',nativeDecoder:'native-read-pass',roundtripGeometry:'pass',outputTriangles:3},collisionTriangles:1,amphycolWritten:true,validation:'reader-validated',dds:[texture],materialBindings:[{texture:prefix+'/'+texture.file}]};
+ write(path.join(dir,texture.file),dds);write(path.join(dir,stem+'.gr2'),'synthetic GR2 fixture');write(path.join(dir,stem+'.amphycol'),'AMPHYCOLsynthetic collision fixture');
+ asset.gr2Sha256=hash(fs.readFileSync(path.join(dir,stem+'.gr2')));asset.amphycolSha256=hash(fs.readFileSync(path.join(dir,stem+'.amphycol')));
+ write(path.join(dir,stem+'.collision.json'),JSON.stringify(report));
+ write(path.join(bundle,'objects','inventory.json'),JSON.stringify(inventory));
+ write(path.join(bundle,'objects','model-export.json'),JSON.stringify({version:1,converted:1,failed:0,assets:[asset]}));
+ write(path.join(bundle,'terrain-bundle.json'),JSON.stringify({version:1,rawDirectory:'raw',wdt:'kalimdor.wdt',textureSet:'textureset\\old.txt',texturePrefix:prefix,dds:[terrainTex],objectInventory:{path:'objects/inventory.json',assetCount:1,placementCount:1,unresolved:0,conflicts:0},modelExport:{path:'objects/model-export.json',converted:1,failed:0}}));
+ return {bundle,ymir,property,sets,ddsDir,oldSet};
+}
+test('shared CLI/GUI converter creates terrain, revised TextureSet, native objects and bindings without environment; rolls back conflicts',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-map-assembly-'));
+ try{
+  const f=fixture(root),args=['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir],models=['--ymir-root',f.ymir,'--property-dir',f.property];
+  const inspection=runConverter(['--inspect','--bundle',f.bundle]);
+  assert.deepEqual(inspection.mapSize,[2,2]);assert.equal(inspection.legacyUVRefresh,true);assert.equal(inspection.textureUVScales[7],4);
+  const out=path.join(f.ymir,'map_a'),progress=[];
+  const result=runConverter([...args,...models,'--out',out],()=>{},(label,n,max)=>progress.push([label,n,max]));
+  assert.equal(result.objectImport.placed,1);assert.equal(result.objectImport.skipped,0);
+  assert.equal(progress.filter(p=>p[0]==='Writing terrain sectors').length,4);
+  const setting=fs.readFileSync(path.join(out,'Setting.txt'),'utf8');assert.ok(!/^Environment\b/m.test(setting));
+  const setName=setting.match(/^TextureSet\s+textureset\\([^\r\n]+)$/m)[1].trim();
+  assert.match(setName,/^old_uv_[a-f0-9]{12}\.txt$/);assert.match(fs.readFileSync(path.join(f.sets,setName),'utf8'),/4\.000000000\r\n    4\.000000000/);
+  assert.equal(fs.readFileSync(path.join(f.bundle,'textureset','old.txt'),'utf8'),f.oldSet);
+  assert.equal(fs.statSync(path.join(out,'000000','height.raw')).size,131*131*2);
+  assert.equal(fs.statSync(path.join(out,'000000','tile.raw')).size,258*258);
+  assert.match(fs.readFileSync(path.join(out,'000000','AreaData.txt'),'utf8'),/9600\.000000 -9600\.000000 1480\.000000/);
+  assert.equal(fs.readFileSync(path.join(out,'amphy-editor-mode.txt'),'utf8'),'absolute-z-v1\n');
+  const obj=JSON.parse(fs.readFileSync(path.join(out,'wow-object-import.json'),'utf8')),crc=obj.installed[0].crc;
+  const bindings=JSON.parse(fs.readFileSync(path.join(out,'collision-bindings.json'),'utf8'));
+  assert.equal(bindings.assets[crc].basis,'render');assert.equal(fs.readFileSync(path.resolve(out,bindings.assets[crc].collision),'utf8'),'AMPHYCOLsynthetic collision fixture');
+  const out2=path.join(f.ymir,'map_b');runConverter([...args,...models,'--out',out2]);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out2,'wow-object-import.json'),'utf8')).installed[0].crc,crc);
+  const bad=path.join(f.ymir,'map_bad'),tex=path.join(f.ddsDir,'tree_17.dds');
+  fs.writeFileSync(tex,'user edit');assert.throws(()=>runConverter([...args,...models,'--out',bad]),/asset already exists with different contents/);
+  assert.equal(fs.existsSync(bad),false);assert.equal(fs.readFileSync(tex,'utf8'),'user edit');
+  const envDir=path.join(f.ymir,'environment');fs.mkdirSync(envDir);fs.writeFileSync(path.join(envDir,'c1.msenv'),'fixture');
+  const out3=path.join(f.ymir,'map_explicit');runConverter([...args,'--out',out3,'--environment','c1.msenv','--environment-dir',envDir]);
+  assert.match(fs.readFileSync(path.join(out3,'Setting.txt'),'utf8'),/^Environment\tc1\.msenv/m);
+  assert.throws(()=>runConverter([...args,'--out',path.join(f.ymir,'map_invalid_env'),'--environment','c1.msenv']),/Specify both/);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

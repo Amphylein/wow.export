@@ -460,3 +460,66 @@ unchanged. Three JS regression tests with mocked worker/path, pure converter
 self-test, syntax and BUNDLE worker packaging declarations checked in an
 isolate. Native NW.js build, worker execution and Windows editor acceptance
 are pending.
+
+## M3d — experimental native map assembly and optional environment
+
+The Environment filename is optional in Map Creator and CLI. Leave it
+blank (omit both CLI environment arguments) to omit the Setting.txt
+Environment token; the updated WorldEditor provides its default. Explicit
+environment still requires a valid existing .msenv and directory.
+
+Native-model export now groups by type/FileDataID and exact positive
+source scale (1024 = 1). Scale is baked identically into render and original
+collision mesh using the existing native exporter; no change to global
+profile settings. Zero/ambiguous scales are reported, not guessed.
+
+After inspecting a native-model bundle, enable experimental model
+installation, select actual Ymir Work root and WorldEditor Property
+directory. Equivalent CLI: --ymir-root ROOT --property-dir PROPERTY.
+The installer validates native export reports, DDS hashes and collision
+magic; publishes GR2 and AMPHYCOL side by side under wow/map_assets,
+DDS under the bundle texture prefix, and YPRT building properties under
+Property/wow/map_assets. Content-addressed paths allow identical installed
+assets to be reused without overwriting edited files. CRCs avoid existing
+and reserved values; stop on duplicate catalogue CRCs. The map uses the
+absolute-z-v1 marker, negative renderer Y, and native AreaData entries.
+Rotation follows the preview basis change, rounded to integer degrees
+for the existing client parser. The report records approximation error.
+Only supported in-bounds instances with a verified scale variant are
+placed; missing, conflicting, zero-scale and outside-origin instances are
+reported. No WMO embedded sets or ground effects. Up to 64 sectors for
+absolute-Z imports. Close/restart the editor during/after property install.
+
+wow-object-import.json records placement/skip details.
+collision-bindings.json uses the existing compiler's version 1 format
+with render-basis collision and explicit zero-source-collision decisions.
+This does not run the native Jolt compiler or create server_attr. Old native
+bundles can be reused for unit-scale instances; new scale variants require
+a new native model export. No cross-build source conversion cache is
+claimed. Exact terrain alpha/height blending and grey-area diagnosis
+remain open. Native Windows visual/physics acceptance is required.
+
+Validation: 12 creator/asset/placement regression bodies and the converter
+self-test passed in a JavaScript isolate. A synthetic native-asset installation
+fixture also passed with mocked file/path/hash adapters; real Node and native
+Windows acceptance remain pending. Fixture GR2 and AMPHYCOL are not native
+geometry validation.
+
+### Existing bundles, UV repair and artifact integrity
+
+The converter now reads MTXP from saved tex0 ADTs. Legacy bundles without
+textureUVScales get a versioned corrected TextureSet (only U/V changed)
+during conversion, preserving the existing bundle, original TextureSet
+and DDS. Existing new-style bundles keep their exported UV settings.
+Inspect and wow-import.json report the chosen scales/conflicts.
+New native-model bundles include GR2/AMPHYCOL SHA-256 digests, verified
+before installation; older manifests may lack these original digests
+and the import report identifies this. Installed content still receives
+its own hash identity. collision-bindings.json uses the native editor's
+standard filename.
+
+The synthetic full shared converter fixture also passed in the isolate with
+mock filesystem/path/hash/Buffer adapters. It exercises optional environment,
+legacy UV repair, native object installation, repeat import, conflict rollback
+and explicit environment compatibility. Run the new test locally with
+`node --test tests/metin2-map-convert.integration.test.js` for real Node I/O.

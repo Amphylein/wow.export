@@ -120,7 +120,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   const textureSetPath='textureset\\'+label+'.txt';
   const inventory=includeObjectInventory?buildObjectInventory(objectParts):null;
   if(inventory)await fs.writeFile(path.join(stage,'objects','inventory.json'),JSON.stringify(inventory,null,2)+'\n',{flag:'wx'});
-  const modelExport=convertModel?await exportMapModels(inventory,{io:fs,join:path.join,root:path.join(stage,'objects','models'),convert:convertModel,cancel,progress}):null;
+  const modelExport=convertModel?await exportMapModels(inventory,{io:fs,join:path.join,root:path.join(stage,'objects','models'),convert:convertModel,hash:v=>crypto.createHash("sha256").update(v).digest("hex"),cancel,progress}):null;
   if(modelExport)await fs.writeFile(path.join(stage,'objects','model-export.json'),JSON.stringify(modelExport,null,2)+'\n',{flag:'wx'});
   await fs.writeFile(path.join(sets,label+'.txt'),set.text,{flag:'wx'});
   await fs.writeFile(path.join(stage,'texture-map.json'),JSON.stringify(set.mapping,null,2)+'\n',{flag:'wx'});

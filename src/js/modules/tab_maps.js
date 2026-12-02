@@ -309,10 +309,12 @@ module.exports = {
 						<input type="button" value="Inspect bundle" @click="run_map_creator(true)"/>
 						<div v-if="mapCreatorInspection && mapCreatorInspectedBundle === mapCreator.bundle.trim()">
 							<p>{{ mapCreatorInspection.mapSize.join(' x ') }} sectors | {{ mapCreatorInspection.textureFileDataIDs.length }} terrain textures</p>
+							<p v-if="mapCreatorInspection.legacyUVRefresh">Old bundle: corrected UV scale will be installed as a new TextureSet without re-export.</p>
+							<p v-if="mapCreatorInspection.textureUVConflicts.length">UV scale conflicts: {{mapCreatorInspection.textureUVConflicts.length}} (most frequent scale used).</p>
 							<p>Water layers (verify source LiquidType IDs):</p>
 							<div v-for="liquid in mapCreatorLiquids" :key="liquid.id">ID {{liquid.id}}: {{liquid.flat}} flat, {{liquid.nonFlat}} sloped, {{liquid.invalidDimensions + liquid.empty}} other skipped</div>
 							<p v-if="!mapCreatorLiquids.length">No MH2O layers found.</p>
-							<p v-if="mapCreatorInspection.modelExport">Native models in bundle: {{mapCreatorInspection.modelExport.converted}} converted, {{mapCreatorInspection.modelExport.failed}} failed. Placement is not yet supported.</p>
+							<p v-if="mapCreatorInspection.modelExport">Native models in bundle: {{mapCreatorInspection.modelExport.converted}} converted, {{mapCreatorInspection.modelExport.failed}} failed. Enable experimental installation below to place supported models.</p>
 						</div>
 						<label>Water IDs (blank = no water)</label>
 						<input type="text" v-model="mapCreator.waterTypes" placeholder="e.g. 2,5"/>
@@ -324,10 +326,22 @@ module.exports = {
 						<component :is="$components.FileField" v-model="mapCreator.textureSets"></component>
 						<label>DDS directory (matches game texture prefix)</label>
 						<component :is="$components.FileField" v-model="mapCreator.dds"></component>
-						<label>Environment directory</label>
-						<component :is="$components.FileField" v-model="mapCreator.environmentDir"></component>
-						<label>Environment filename (.msenv)</label>
-						<input type="text" v-model="mapCreator.environment"/>
+						<label>Environment filename (.msenv, optional)</label>
+						<input type="text" v-model="mapCreator.environment" placeholder="Blank = WorldEditor default"/>
+						<template v-if="mapCreator.environment.trim()">
+							<label>Environment directory</label>
+							<component :is="$components.FileField" v-model="mapCreator.environmentDir"></component>
+						</template>
+						<template v-if="mapCreatorInspection && mapCreatorInspection.modelExport && mapCreatorInspectedBundle === mapCreator.bundle.trim()">
+							<label class="ui-checkbox"><input type="checkbox" v-model="mapCreator.installModels"/><span>Install and place native models (experimental)</span></label>
+							<template v-if="mapCreator.installModels">
+								<label>Ymir Work root</label>
+								<component :is="$components.FileField" v-model="mapCreator.ymirRoot"></component>
+								<label>WorldEditor Property directory</label>
+								<component :is="$components.FileField" v-model="mapCreator.propertyDir"></component>
+								<p>Uses absolute Z, generates building properties and collision bindings. Unsupported placements are listed in the import report. Restart the editor after import.</p>
+							</template>
+						</template>
 						<input type="button" value="Create Metin2 map" :disabled="!mapCreatorInspection || mapCreatorInspectedBundle !== mapCreator.bundle.trim()" @click="run_map_creator(false)"/>
 						<input v-if="mapCreatorOutput" type="button" value="Open generated map folder" @click="open_map_creator_output"/>
 					</fieldset>
@@ -393,7 +407,7 @@ module.exports = {
 	`,
 
 	data() {
-		return {mapCreatorOpen:false,mapCreator:{bundle:'',mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'c1.msenv',waterTypes:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:''};
+		return {mapCreatorOpen:false,mapCreator:{bundle:'',mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'',waterTypes:'',installModels:false,ymirRoot:'D:/ymir work',propertyDir:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:''};
 	},
 	computed: {
 		mapCreatorLiquids(){return waterSummary(this.mapCreatorInspection);}
@@ -412,9 +426,10 @@ module.exports = {
 				if(inspect){
 					this.mapCreatorInspection=result;this.mapCreatorInspectedBundle=form.bundle.trim();
 					this.mapCreator.dds=result.texturePrefix||this.mapCreator.dds;
+					if(!result.modelExport)this.mapCreator.installModels=false;
 					this.mapCreatorStatus='Inspection complete. Choose verified water IDs and create a new map.';
 				}else{
-					this.mapCreatorOutput=result.output;this.mapCreatorStatus=result.message;
+					this.mapCreatorOutput=result.output;this.mapCreatorStatus=result.message+(result.objectImport?`\nObjects: ${result.objectImport.placed} placed, ${result.objectImport.skipped} skipped. See wow-object-import.json. Restart WorldEditor.`:"");
 				}
 			}catch(e){this.mapCreatorStatus='Error: '+e.message;this.$core.setToast('error',e.message,null,-1);}
 			finally{this.$core.view.isBusy--;}
@@ -765,10 +780,10 @@ module.exports = {
 						const data = await this.$core.view.casc.getFile(job.fileDataID);
 						if (job.type === 'M2') {
 							const exporter = new M2Exporter(data, [], job.fileDataID);
-							await exporter.exportAsOBJ(out, false, helper, [], true);
+							await exporter.exportAsOBJ(out, false, helper, [], true, job.scale);
 						} else {
 							const exporter = new WMOExporter(data, job.fileDataID);
-							await exporter.exportAsOBJ(out, helper, [], false, true);
+							await exporter.exportAsOBJ(out, helper, [], false, true, job.scale);
 						}
 					} : null,
 					outputRoot: ExportHelper.getExportPath(path.join('maps', selected_map_dir, 'metin2')),

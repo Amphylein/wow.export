@@ -10,26 +10,41 @@ function assetExportProfile(config,env={}){
 }
 function modelJobs(inventory){
  if(inventory?.version!==1||!Array.isArray(inventory.assets))throw Error('Invalid map asset inventory');
- const jobs=new Map();
+ const jobs=new Map(),assets=new Map(),scales=new Map();
  for(const a of inventory.assets){
   if(!['M2','WMO'].includes(a.type)||!Number.isSafeInteger(a.fileDataID)||a.fileDataID<=0||a.fileDataID>0xffffffff)throw Error('Invalid map asset ID');
-  const key=a.type+':'+a.fileDataID;
-  if(jobs.has(key))continue;
-  const raw=typeof a.sourceName==='string'?a.sourceName.split(/[\\/]/).pop().replace(/\.[^.]+$/,''):'';
-  const name=(raw.toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,64)||a.type.toLowerCase())+'_'+a.fileDataID;
-  jobs.set(key,{type:a.type,fileDataID:a.fileDataID,sourceName:a.sourceName||null,key,folder:a.type.toLowerCase()+'_'+a.fileDataID,stem:name});
+  assets.set(a.type+':'+a.fileDataID,a);
  }
- return [...jobs.values()].sort((a,b)=>a.type.localeCompare(b.type)||a.fileDataID-b.fileDataID);
+ if(Array.isArray(inventory.placements)){
+  for(const p of inventory.placements){
+   const key=p.type+':'+p.fileDataID;
+   if(!assets.has(key)||!Number.isInteger(p.scaleRaw)||p.scaleRaw<0||p.scaleRaw>65535)throw Error('Invalid map asset placement scale');
+   if(p.scaleRaw===0)continue;
+   if(!scales.has(key))scales.set(key,new Set());
+   scales.get(key).add(p.scaleRaw);
+  }
+ }else for(const key of assets.keys())scales.set(key,new Set([1024]));
+ for(const [key,values] of scales){
+  const a=assets.get(key);
+  const raw=typeof a.sourceName==='string'?a.sourceName.split(/[\\/]/).pop().replace(/\.[^.]+$/,''):'';
+  const base=(raw.toLowerCase().replace(/[^a-z0-9_-]+/g,'_').replace(/^_+|_+$/g,'').slice(0,48)||a.type.toLowerCase())+'_'+a.fileDataID;
+  for(const scaleRaw of values){
+   const suffix=scaleRaw===1024?'':'_s'+scaleRaw,variantKey=key+(scaleRaw===1024?'':':'+scaleRaw);
+   jobs.set(variantKey,{type:a.type,fileDataID:a.fileDataID,sourceName:a.sourceName||null,key:variantKey,folder:a.type.toLowerCase()+'_'+a.fileDataID+suffix,stem:base+suffix,scaleRaw,scale:96*scaleRaw/1024});
+  }
+ }
+ if(jobs.size>10000)throw Error('Too many unique model/scale variants; export a smaller selection');
+ return [...jobs.values()].sort((a,b)=>a.type.localeCompare(b.type)||a.fileDataID-b.fileDataID||a.scaleRaw-b.scaleRaw);
 }
 function checkModelReport(job,report){
- if(report?.version!==2||report.source?.type!==job.type||Number(report.source?.fileDataID)!==job.fileDataID||report.units!=='centimetres'||report.axis!=='Z-up'||report.scale!==96||report.pivotMode!=='original'||!Array.isArray(report.rotationDegreesXYZ)||report.rotationDegreesXYZ.length!==3||report.rotationDegreesXYZ.some(n=>n!==0))throw Error('Native model identity or transform mismatch');
+ if(report?.version!==2||report.source?.type!==job.type||Number(report.source?.fileDataID)!==job.fileDataID||report.units!=='centimetres'||report.axis!=='Z-up'||report.scale!==(job.scale??96)||report.pivotMode!=='original'||!Array.isArray(report.rotationDegreesXYZ)||report.rotationDegreesXYZ.length!==3||report.rotationDegreesXYZ.some(n=>n!==0))throw Error('Native model identity or transform mismatch');
  if(report.gr2?.backend!=='granny-sdk'||report.gr2.nativeDecoder!=='native-read-pass'||report.gr2.roundtripGeometry!=='pass'||!Number.isSafeInteger(report.gr2.outputTriangles)||report.gr2.outputTriangles<=0)throw Error('Native GR2 verification missing');
  if(!Number.isSafeInteger(report.collisionTriangles)||report.collisionTriangles<0)throw Error('Invalid collision triangle count');
  if(report.collisionTriangles>0&&(report.amphycolWritten!==true||!['reader-validated','generator-report-and-magic-only'].includes(report.validation)))throw Error('Native collision verification missing');
  if(report.collisionTriangles===0&&report.amphycolWritten)throw Error('Unexpected collision output');
  return report.collisionTriangles>0?'generated':'no-source-collision';
 }
-async function exportMapModels(inventory,{io,join,root,convert,cancel=()=>{},progress=()=>{}}){
+async function exportMapModels(inventory,{io,join,root,convert,hash=null,cancel=()=>{},progress=()=>{}}){
  const jobs=modelJobs(inventory),assets=[];
  await io.mkdir(root);
  for(let i=0;i<jobs.length;i++){
@@ -45,18 +60,19 @@ async function exportMapModels(inventory,{io,join,root,convert,cancel=()=>{},pro
    const regular=async file=>{const stat=await io.lstat(join(dir,file));if(!stat.isFile()||stat.size<=0)throw Error('Missing/invalid output '+file);};
    await regular(stem+'.gr2');
    if(collision==='generated')await regular(stem+'.amphycol');
+   const hashes=hash?{gr2Sha256:hash(await io.readFile(join(dir,stem+'.gr2'))),amphycolSha256:collision==='generated'?hash(await io.readFile(join(dir,stem+'.amphycol'))):null}:{};
    if(!Array.isArray(report.dds))throw Error('Missing native DDS inventory');
    for(const e of report.dds){
     if(typeof e.file!=='string'||!/^[a-z0-9_-]+\.dds$/i.test(e.file))throw Error('Invalid DDS output name');
     await regular(e.file);
    }
-   assets.push({...j,status:'converted',gr2:j.folder+'/'+stem+'.gr2',collision,amphycol:collision==='generated'?j.folder+'/'+stem+'.amphycol':null,report:j.folder+'/'+stem+'.collision.json',dds:report.dds.map(e=>({file:j.folder+'/'+e.file,sha256:e.sha256})),scale:96});
+   assets.push({...j,...hashes,status:'converted',gr2:j.folder+'/'+stem+'.gr2',collision,amphycol:collision==='generated'?j.folder+'/'+stem+'.amphycol':null,report:j.folder+'/'+stem+'.collision.json',dds:report.dds.map(e=>({file:j.folder+'/'+e.file,sha256:e.sha256})),scale:j.scale});
   }catch(e){
    await io.rm(dir,{recursive:true,force:true});
    cancel();
    assets.push({...j,status:'failed',error:String(e.message||e).slice(0,1000)});
   }
  }
- return {version:1,scope:'per-bundle unique model IDs; original pivot, unit placement scale; no native placement',readyForNativePlacement:false,assets,converted:assets.filter(a=>a.status==='converted').length,failed:assets.filter(a=>a.status==='failed').length};
+ return {version:1,scope:'per-bundle unique model IDs and source scale variants; original pivot; no native placement',readyForNativePlacement:false,assets,converted:assets.filter(a=>a.status==='converted').length,failed:assets.filter(a=>a.status==='failed').length};
 }
 module.exports={assetExportProfile,modelJobs,checkModelReport,exportMapModels};
