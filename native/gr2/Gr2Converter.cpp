@@ -263,7 +263,7 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     auto name=obj.stem().u8string(); std::string modelName(name.begin(),name.end());
     granny_model model{};model.Name=modelName.c_str();model.Skeleton=&skeleton;GrannyMakeIdentity(&model.InitialPlacement);
     model.MeshBindingCount=count(bindings.size());model.MeshBindings=ptrOrNull(bindings);
-    if(rig)rig->buildAnimations(modelName);
+    if(rig){rig->buildAnimations(modelName);if(rig->platform.version){model.ExtendedData.Type=RigPlatformType;model.ExtendedData.Object=&rig->platform;}}
     granny_skeleton* skeletonRef=&skeleton;granny_model* modelRef=&model;
     granny_art_tool_info art{};art.FromArtToolName="wow.export Metin2";art.ArtToolPointerSize=64;art.UnitsPerMeter=100;
     art.RightVector[0]=1;art.UpVector[2]=1;art.BackVector[1]=-1;
@@ -338,9 +338,9 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     require(triangles==readTriangles,"native triangle count mismatch");
     std::unique_ptr<granny_model_instance,decltype(&GrannyFreeModelInstance)> instance(GrannyInstantiateModel(got->Models[0]),GrannyFreeModelInstance);
     require(bool(instance),"native model instantiation failed");
-    if(rig)rig->verify(got,instance.get());
+    if(rig){rig->verify(got,instance.get());rig->verifyPlatform(got,instance.get());}
     std::ofstream json(report,std::ios::binary);require(bool(json),"cannot write report");
-    json<<"{\"format\":\""<<(rig?"rigged-sdk-gr2":"static-sdk-gr2")<<"\",\"backend\":\"granny-sdk\",\"roundtripGeometry\":\"pass\",\"staticStructure\":\"pass\",\"nativeDecoder\":\"native-read-pass\",\"nativeModel\":\"pass\",\"clientCompatibility\":\"not-tested\",\"sourceTriangles\":"<<triangles<<",\"outputTriangles\":"<<readTriangles<<",\"modelCount\":1,\"skeletonCount\":1,\"meshCount\":"<<meshes.size()<<",\"materialCount\":"<<matRefs.size()<<",\"textureCount\":"<<texRefs.size()<<",\"fxMeshCount\":"<<fxMeshCount<<",\"animatedUvMeshCount\":"<<animatedUvMeshCount<<",\"animatedColorMeshCount\":"<<animatedColorMeshCount<<",\"billboardMeshCount\":"<<billboardMeshCount<<",\"particlePayloadCount\":"<<particleCarriers.size()<<",\"boneCount\":"<<skeleton.BoneCount<<",\"animationCount\":"<<info.AnimationCount<<",\"weightedMeshCount\":"<<(rig?meshes.size():0)<<",\"animationReadback\":\""<<(rig?"pass":"not-requested")<<"\"}\n";
+    json<<"{\"format\":\""<<(rig?"rigged-sdk-gr2":"static-sdk-gr2")<<"\",\"backend\":\"granny-sdk\",\"roundtripGeometry\":\"pass\",\"staticStructure\":\"pass\",\"nativeDecoder\":\"native-read-pass\",\"nativeModel\":\"pass\",\"clientCompatibility\":\"not-tested\",\"sourceTriangles\":"<<triangles<<",\"outputTriangles\":"<<readTriangles<<",\"modelCount\":1,\"skeletonCount\":1,\"meshCount\":"<<meshes.size()<<",\"materialCount\":"<<matRefs.size()<<",\"textureCount\":"<<texRefs.size()<<",\"fxMeshCount\":"<<fxMeshCount<<",\"animatedUvMeshCount\":"<<animatedUvMeshCount<<",\"animatedColorMeshCount\":"<<animatedColorMeshCount<<",\"billboardMeshCount\":"<<billboardMeshCount<<",\"particlePayloadCount\":"<<particleCarriers.size()<<",\"boneCount\":"<<skeleton.BoneCount<<",\"animationCount\":"<<info.AnimationCount<<",\"weightedMeshCount\":"<<(rig?meshes.size():0)<<",\"animationReadback\":\""<<(rig?"pass":"not-requested")<<"\",\"platformReadback\":\""<<(rig&&rig->platform.version?"pass":"not-requested")<<"\",\"platformBoneIndex\":"<<(rig?rig->platform.sourceBone:-1)<<",\"platformCollisionFlags\":"<<(rig?rig->platform.collisionFlags:0)<<",\"platformStaticTriangles\":"<<(rig?rig->platform.staticTriangles:0)<<",\"platformMovingTriangles\":"<<(rig?rig->platform.movingTriangles:0)<<"}\n";
     json.flush();require(bool(json),"cannot finish report");
     return triangles;
 }

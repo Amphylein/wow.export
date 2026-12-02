@@ -11,6 +11,19 @@ struct RigClip {
     granny_track_group group{};granny_track_group* groupRef=nullptr;
     granny_animation animation{};
 };
+#pragma pack(push,4)
+struct RigPlatformData {
+    granny_int32 version=0,sourceBone=-1,clip=0,staticTriangles=0,movingTriangles=0,collisionFlags=0;
+    granny_real32 duration=0;
+    const char* keys=nullptr;
+};
+#pragma pack(pop)
+static_assert(sizeof(RigPlatformData)==28+sizeof(const char*),"platform variant layout");
+static granny_data_type_definition RigPlatformType[]={
+    {GrannyInt32Member,"M2PlatformVersion"},{GrannyInt32Member,"M2PlatformBone"},{GrannyInt32Member,"M2PlatformClip"},
+    {GrannyInt32Member,"M2PlatformStaticTriangles"},{GrannyInt32Member,"M2PlatformMovingTriangles"},{GrannyInt32Member,"M2PlatformCollisionFlags"},
+    {GrannyReal32Member,"M2PlatformDuration"},{GrannyStringMember,"M2PlatformTranslationKeys"},{GrannyEndMember}
+};
 struct Rig {
     std::vector<std::string> names;
     std::vector<V3> pivots;
@@ -20,11 +33,14 @@ struct Rig {
     std::vector<granny_animation*> animations;
     std::vector<granny_track_group*> groups;
     std::vector<std::unique_ptr<granny_curve2,decltype(&GrannyFreeCurve)>> curves;
+    RigPlatformData platform;
+    std::vector<std::array<float,4>> platformKeys;
+    std::string platformPayload;
     static constexpr size_t MaxKeys=2000000;
     explicit Rig(const fs::path& path) {
         auto f=input(path);f.imbue(std::locale::classic());
         std::string magic;unsigned version=0,n=0,v=0,a=0;
-        require(bool(f>>magic>>version>>n>>v>>a)&&magic=="M2RIG"&&version==1&&n>=1&&n<=255&&v>=1&&v<=1000000&&a>=1&&a<=128,"invalid rig header");
+        require(bool(f>>magic>>version>>n>>v>>a)&&magic=="M2RIG"&&(version==1||version==2)&&n>=1&&n<=255&&v>=1&&v<=1000000&&a>=1&&a<=128,"invalid rig header");
         names.resize(n+1);pivots.resize(n+1);bones.resize(n+1);weights.resize(v);clips.resize(a);
         names[0]=RootName;
         for(unsigned i=1;i<=n;++i){
@@ -64,6 +80,29 @@ struct Rig {
                 }
                 require(keys.front().time==0&&keys.back().time==clip.duration,"rig clip endpoints missing");
             }
+        }
+        if(version==2){
+            unsigned keyCount=0;std::string tag;
+            require(bool(f>>tag>>platform.version>>platform.sourceBone>>platform.duration>>platform.staticTriangles>>platform.movingTriangles>>platform.collisionFlags>>keyCount)&&tag=="M2PLATFORM"&&platform.version==1,"invalid platform record");
+            require(platform.sourceBone>=0&&platform.sourceBone<int(n)&&platform.duration==clips[0].duration&&platform.staticTriangles>=0&&platform.staticTriangles<=1000000&&platform.movingTriangles>0&&platform.movingTriangles<=1000000-platform.staticTriangles,"invalid platform counts");
+            require(platform.collisionFlags==0||platform.collisionFlags==(platform.staticTriangles?3:2),"invalid platform collision file flags");
+            require(keyCount>=2&&keyCount<=20000,"invalid platform key count");
+            platformKeys.resize(keyCount);
+            bool moving=false;
+            std::ostringstream payload;payload.imbue(std::locale::classic());payload.precision(std::numeric_limits<float>::max_digits10);payload<<keyCount;
+            for(size_t i=0;i<platformKeys.size();++i){
+                auto& key=platformKeys[i];
+                for(float& x:key)x=number(f);
+                require(key[0]>=0&&key[0]<=platform.duration&&(!i||key[0]>platformKeys[i-1][0]),"invalid platform key time");
+                for(unsigned j=1;j<4;++j){
+                    require(std::abs(key[j])<=1.e8f,"invalid platform translation");
+                    if(std::abs(key[j])>.0001f)moving=true;
+                    if(!i||i+1==platformKeys.size())require(std::abs(key[j])<=.0001f,"platform loop does not return to bind pose");
+                }
+                for(float x:key)payload<<' '<<x;
+            }
+            require(moving&&platformKeys.front()[0]==0&&platformKeys.back()[0]==platform.duration,"invalid platform endpoints");
+            platformPayload=payload.str();platform.keys=platformPayload.c_str();
         }
         std::string trailing;require(!(f>>trailing),"unexpected rig data");
     }
@@ -150,6 +189,39 @@ struct Rig {
                 for(unsigned k=0;k<3;++k)expected[k]+=w*(double(v.Position[0])*p[k]+double(v.Position[1])*p[4+k]+double(v.Position[2])*p[8+k]+p[12+k]);
             }
             for(unsigned k=0;k<3;++k)require(std::isfinite(dest[i].Position[k])&&std::abs(dest[i].Position[k]-expected[k])<.05+std::abs(expected[k])*.0001,"native skinned position mismatch");
+        }
+    }
+    void verifyPlatform(granny_file_info* got,granny_model_instance* instance)const{
+        if(!platform.version)return;
+        const auto& ext=got->Models[0]->ExtendedData;
+        require(ext.Type&&ext.Object,"native platform metadata missing");
+        RigPlatformData actual{};
+        GrannyConvertSingleObject(ext.Type,ext.Object,RigPlatformType,&actual,nullptr);
+        require(actual.version==platform.version&&actual.sourceBone==platform.sourceBone&&actual.clip==0&&actual.staticTriangles==platform.staticTriangles&&actual.movingTriangles==platform.movingTriangles&&actual.collisionFlags==platform.collisionFlags&&actual.duration==platform.duration&&actual.keys&&platformPayload==actual.keys,"native platform variant mismatch");
+        auto* skeleton=got->Models[0]->Skeleton;auto* animation=got->Animations[0];
+        GrannySetModelClock(instance,0);
+        std::unique_ptr<granny_control,decltype(&GrannyFreeControl)> control(GrannyPlayControlledAnimation(0,animation,instance),GrannyFreeControl);
+        std::unique_ptr<granny_local_pose,decltype(&GrannyFreeLocalPose)> local(GrannyNewLocalPose(count(bones.size())),GrannyFreeLocalPose);
+        std::unique_ptr<granny_world_pose,decltype(&GrannyFreeWorldPose)> world(GrannyNewWorldPose(count(bones.size())),GrannyFreeWorldPose);
+        require(bool(control)&&bool(local)&&bool(world),"native platform pose allocation failed");
+        GrannySetControlLoopCount(control.get(),0);GrannySetControlEaseIn(control.get(),false);GrannySetControlEaseOut(control.get(),false);
+        // Verify every knot for the common short platform loop, and a
+        // bounded deterministic sample for very large global sequences.
+        std::vector<size_t> sampleIndices;
+        size_t furthest=0;
+        auto length=[](const auto& k){return std::hypot(k[1],k[2],k[3]);};
+        for(size_t i=0;i<platformKeys.size();++i)if(length(platformKeys[i])>length(platformKeys[furthest]))furthest=i;
+        for(size_t i=0;i<platformKeys.size();i+=std::max(size_t(1),platformKeys.size()/128))sampleIndices.push_back(i);
+        sampleIndices.push_back(furthest);sampleIndices.push_back(platformKeys.size()-1);
+        for(size_t i:sampleIndices){
+            const auto& key=platformKeys[i];const float phase=key[0]==platform.duration?0:key[0];
+            GrannySetControlRawLocalClock(control.get(),phase);
+            require(GrannySampleSingleModelAnimation(instance,control.get(),0,count(bones.size()),local.get()),"native platform sample failed");
+            GrannyBuildWorldPose(skeleton,0,count(bones.size()),local.get(),nullptr,world.get());
+            const float* delta=GrannyGetWorldPoseComposite4x4(world.get(),platform.sourceBone+1);
+            require(delta!=nullptr,"native platform composite missing");
+            for(unsigned k=0;k<12;++k)require(std::isfinite(delta[k])&&std::abs(delta[k]-(k%5==0?1.f:0.f))<.001f,"native platform composite is not translation-only");
+            for(unsigned k=0;k<3;++k)require(std::isfinite(delta[12+k])&&std::abs(delta[12+k]-key[k+1])<.02f+std::abs(key[k+1])*.00001f,"native platform translation disagrees with collision manifest");
         }
     }
     void verify(granny_file_info* got,granny_model_instance* instance)const{

@@ -179,7 +179,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  if(config.metin2WriteRig===true&&metadata.type==='M2'){
   if(!config.metin2WriteGr2||!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim())throw Error('Native bone animation requires the native GR2 converter');
   if((config.metin2Billboards&&obj.meshes.some(m=>m.metin2BillboardParts))||(config.metin2Particles&&metadata.sourceParticles?.records?.length))throw Error('Native rig v1 cannot yet combine bone animation with embedded billboard/particle runtime on this asset');
-  rig=require('./Metin2Rig').makeRig(obj.metin2RigSource,selected,t,platformBone!==-1?{platform:{bone:platformBone,clipName:config.metin2PlatformClip,whole:config.metin2PlatformWhole===true}}:{});
+  rig=require('./Metin2Rig').makeRig(obj.metin2RigSource,selected,t,platformBone!==-1?{platform:{bone:platformBone,clipName:config.metin2PlatformClip,whole:config.metin2PlatformWhole===true,emitCollision:config.metin2WriteAmphycol!==false}}:{});
   metadata={...metadata,rig:rig.report};
  }
  const originalMaterials=(materials||[]).slice();

@@ -81,3 +81,12 @@ test('auto mode never chooses between independently translating weighted bones',
  for(let i=8;i<16;i++)f.m2.boneIndices[4*i]=2;
  assert.throws(()=>plan(f,{bone:-2}),/multiple independent platform motions/);
 });
+
+test('native interchange includes platform metadata only for opt-in export',()=>{
+ const f=makeElevatorFixture(),r=plan(f),lines=r.text.trim().split('\n');
+ assert.equal(lines[0],'M2RIG 2');
+ assert.equal(lines.find(x=>x.startsWith('M2PLATFORM ')),'M2PLATFORM 1 1 8 24 12 3 5');
+ assert.equal(r.platform.manifest.collisionFlags,3);
+ assert.equal(plan(f,{emitCollision:false}).platform.manifest.collisionFlags,0);
+ assert.equal(makeRig(f.m2,f.indices,t).text.split('\n')[0],'M2RIG 1');
+});

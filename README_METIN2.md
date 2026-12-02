@@ -653,3 +653,12 @@ Platform bone `-2` automatically selects a unique moving translation among
 weighted bones in the first compatible loop, including equivalent child
 motion. It still applies the full original-collision partition checks, and
 rejects ambiguous independent moving translations. `-1` stays the default.
+
+Platform exports now use internal M2RIG 2 and embed a versioned Granny model
+ExtendedData variant (M2Platform* fields) containing original bone, clip 0,
+triangle counts, collision-file flags, duration and translation keys. The
+native reader verifies the variant and actual sampled composite matrices
+against the key data, including maximum displacement. Ordinary rigs still
+use M2RIG 1. Platform JSON remains a diagnostic/integration manifest; the
+runtime can obtain the same metadata directly from the GR2 once the consumer
+is integrated. Collision file flags: bit 0 stationary, bit 1 moving.
