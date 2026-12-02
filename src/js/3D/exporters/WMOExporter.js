@@ -662,6 +662,8 @@ class WMOExporter {
 			const materials = mtl.materials.slice();
 			const instanceReport = [];
 			const sourceParticleModels = {};
+			const doodadRigs=[];
+			if (config.metin2AnimateWmoDoodads===true&&!config.metin2IncludeDoodads)throw Error('Animated WMO doodads require Bake selected WMO M2 doodads');
 			if (config.metin2IncludeDoodads) {
  				const selected = Metin2Doodads.selectedInstances(wmo, doodadSetMask, collisionGroups);
 				const cache = new Map();
@@ -676,6 +678,12 @@ class WMOExporter {
 						if (magic !== constants.MAGIC.MD21) throw new Error('Unsupported doodad format: '+id);
 						const exporter = new M2Exporter(data, [], id);
 						await exporter.m2.load();
+						let rigLoadError=null;
+						if(config.metin2AnimateWmoDoodads===true&&!exporter.m2.collisionIndices?.length){
+							try{await require('./Metin2Rig').loadRigAnimations(exporter.m2,()=>{if(helper.isCancelled())throw Error('Cancelled');},{ambientOnly:true});}
+							catch(err){rigLoadError=err.message;}
+							if(helper.isCancelled())return;
+						}
 						const particleSource=require('../loaders/M2ParticleDefinitions').particleSource(exporter.m2);
 						if(particleSource)sourceParticleModels[id]=particleSource;
 						const skin = await exporter.m2.getSkin(0);
@@ -688,17 +696,20 @@ class WMOExporter {
 							rename.set(material.name,name);
 							materials.push({...material,name});
 						}
-						cache.set(id,{m2:exporter.m2,skin,materialFor:k=>{
+						cache.set(id,{m2:exporter.m2,skin,rigLoadError,materialFor:k=>{
 							const unit=skin.textureUnits.find(t=>t.skinSectionIndex===k);
 							const texture=unit?exporter.m2.textures[exporter.m2.textureCombos[unit.textureComboIndex]]:null;
 							return rename.get(textures?.get(texture?.fileDataID)?.matName);
 						}});
 					}
 					const model=cache.get(id);
+					const vertexOffset=render.verts.length/3,meshOffset=render.meshes.length;
 					Metin2Doodads.appendDoodad(render,parts,model,instance,i,model.materialFor);
+					if(config.metin2AnimateWmoDoodads===true)doodadRigs.push({instanceIndex:i,fileDataID:id,instance,vertexOffset,m2:model.m2,loadError:model.rigLoadError,indices:render.meshes.slice(meshOffset).flatMap(m=>m.triangles)});
 					instanceReport.push({instanceIndex:i,fileDataID:id,position:instance.position,rotation:instance.rotation,scale:instance.scale,sourceFx:require('../loaders/M2FxInventory').summarizeM2Fx(model.m2)});
 				}
 			}
+			if(config.metin2AnimateWmoDoodads===true)render.metin2DoodadRigs=doodadRigs;
 			const files = await Metin2Export.exportStatic(out, render, parts, config, helper,
 				{ type: 'WMO', fileDataID: wmo.fileDataID, doodadInstances:instanceReport, sourceParticleModels, warnings: ['Selected M2 doodads are baked only when enabled and referenced by selected collision groups. Liquids and the ordinary placement CSV are not transformed. Do not mix the ordinary CSV with the baked Metin2 model.'] },materials);
 			for (const file of files) fileManifest?.push({ type: 'METIN2', fileDataID: wmo.fileDataID, file });

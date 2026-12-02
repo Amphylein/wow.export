@@ -685,3 +685,19 @@ collision triangles, platformReadback=pass. The native converter must
 verify the embedded translation metadata against sampled Granny matrices.
 A successful fixture export does not prove in-game character transport;
 that requires Jolt integration and a playtest.
+
+## Animated WMO doodads v1 (opt-in)
+
+Enable Bake selected WMO M2 doodads and Experimental: animate collision-free WMO
+ doodads with the native converter. Each eligible instance receives independent
+bones and its original placement rotation, scale and pivot. Stationary geometry
+is bound to the identity root. A combined native ambient clip M2_-1_0 repeats
+seamless source idle/global loops at a common period (up to 600 seconds, 255
+source bones and two million keys). Existing CArea motion-0 playback is reused.
+Doodads with original collision, external SKEL, unsupported tracks, or ambiguous
+loop/budget cases remain static with explicit source.wmoRig.skipped diagnostics.
+No moving collision is created or removed. If no eligible instances remain, the
+asset uses the unchanged static pipeline. The first implementation cannot combine
+an animated WMO with actual embedded billboard/particle data; those FX options
+must be disabled for such a rig export. Ordinary static FX exports are unchanged.
+This uses the existing M2RIG 1 native protocol; no new native converter API.

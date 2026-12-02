@@ -81,11 +81,12 @@ function resolveSlot(m2,index){
   index=a.aliasNext;
  }
 }
-async function loadRigAnimations(m2,cancel=()=>{}){
+async function loadRigAnimations(m2,cancel=()=>{},options={}){
  if(m2.skeletonFileID>0)return;
  const visited=new Set(),failed=new Set();
  for(let i=0;i<(m2.animations?.length||0);i++){
   cancel();let index;
+  if(options.ambientOnly&&(m2.animations[i].id!==0||m2.animations[i].variationIndex!==0))continue;
   try{index=resolveSlot(m2,i);}catch{continue;}
   if(visited.has(index))continue;visited.add(index);
   if(m2.animations[index].flags&0x20)continue;
@@ -124,7 +125,7 @@ function makeRig(m2,indices,t,options={}){
  const axes=[t.normal(1,0,0),t.normal(0,1,0),t.normal(0,0,1)];
  const scaleMatrix=s=>Array.from({length:9},(_,i)=>axes.reduce((sum,a,k)=>sum+a[i/3|0]*s[k]*a[i%3],0));
  const clips=[],skipped=[];let keyCount=0;
- const candidates=(m2.animations||[]).map((a,ai)=>({a,ai}));
+ const candidates=(m2.animations||[]).map((a,ai)=>({a,ai})).filter(({a})=>!options.ambientOnly||(a.id===0&&a.variationIndex===0));
  try{const duration=globalLoopDuration(m2);if(duration)candidates.push({ai:-1,a:{id:-1,variationIndex:0,duration,flags:0x20}});}catch(err){skipped.push({name:'M2_-1_0',reason:err.message});}
  for(const {a,ai} of candidates){
   const name='M2_'+a.id+'_'+a.variationIndex;
@@ -191,6 +192,6 @@ function makeRig(m2,indices,t,options={}){
   lines.push(['M2PLATFORM',1,m.sourceBoneIndex,m.durationSeconds,m.staticTriangleCount,m.platformTriangleCount,flags,m.translationKeysCm.length].join(' '));
   for(const key of m.translationKeysCm)lines.push(key.join(' '));
  }
- return {text:lines.join('\n')+'\n',platform,report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,vertexCount:weights.length,animationCount:clips.length,clips:clips.map(({name,duration})=>({name,duration})),skipped,keyCount,globalSequencePolicy:'sampled within each clip; ambient M2_-1_0 uses bounded common period',stepPolicy:'one-millisecond transition approximation',collision:platform?'explicit-static-and-kinematic-split':'static-rest-pose'}};
+ return {text:lines.join('\n')+'\n',platform,...(options.structured?{data:{bones,weights,clips,used}}:{}),report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,vertexCount:weights.length,animationCount:clips.length,clips:clips.map(({name,duration})=>({name,duration})),skipped,keyCount,globalSequencePolicy:'sampled within each clip; ambient M2_-1_0 uses bounded common period',stepPolicy:'one-millisecond transition approximation',collision:platform?'explicit-static-and-kinematic-split':'static-rest-pose'}};
 }
 module.exports={makeRig,resolveSlot,loadRigAnimations};

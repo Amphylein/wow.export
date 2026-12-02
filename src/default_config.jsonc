@@ -81,6 +81,7 @@
 	"metin2Billboards": false,
 	"metin2Particles": false,
 	"metin2WriteRig": false,
+	"metin2AnimateWmoDoodads": false,
 	"metin2PlatformBone": -1,
 	"metin2PlatformClip": "",
 	"metin2PlatformWhole": false,

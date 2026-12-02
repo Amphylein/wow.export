@@ -206,6 +206,7 @@ module.exports = {
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2Billboards"/><span>Experimental: render rigid WoW spherical billboards</span></label>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2Particles"/><span>Experimental: embedded WoW plane particles</span></label>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2WriteRig"/><span>Experimental: native M2 bones and animation clips (standalone M2)</span></label>
+				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2AnimateWmoDoodads"/><span>Experimental: animate collision-free WMO doodads (native GR2)</span></label>
 				<div v-if="$core.view.configEdit.metin2WriteRig">
 					<label>Platform collision source bone (-2 auto, -1 disabled, 0-based manual)</label>
 					<input type="number" min="-2" max="254" step="1" v-model.number="$core.view.configEdit.metin2PlatformBone"/>

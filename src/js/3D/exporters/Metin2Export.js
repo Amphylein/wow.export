@@ -175,12 +175,18 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  const platformBone=config.metin2PlatformBone??-1;
  if(!Number.isInteger(platformBone)||platformBone<-2||platformBone>254)throw Error('Platform source bone must be -2 (auto), -1 (disabled) or 0..254');
  if(platformBone!==-1&&(!config.metin2WriteRig||metadata.type!=='M2'))throw Error('Platform collision split requires standalone native M2 rig export');
- if(config.metin2WriteRig===true&&metadata.type!=='M2')metadata={...metadata,warnings:[...(metadata.warnings||[]),'Native rig v1 supports standalone M2 only; WMO and its doodads stay static.']};
+ if(config.metin2WriteRig===true&&metadata.type!=='M2'&&!config.metin2AnimateWmoDoodads)metadata={...metadata,warnings:[...(metadata.warnings||[]),'Standalone native rig option does not animate WMO; enable animated WMO doodads separately.']};
  if(config.metin2WriteRig===true&&metadata.type==='M2'){
   if(!config.metin2WriteGr2||!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim())throw Error('Native bone animation requires the native GR2 converter');
   if((config.metin2Billboards&&obj.meshes.some(m=>m.metin2BillboardParts))||(config.metin2Particles&&metadata.sourceParticles?.records?.length))throw Error('Native rig v1 cannot yet combine bone animation with embedded billboard/particle runtime on this asset');
   rig=require('./Metin2Rig').makeRig(obj.metin2RigSource,selected,t,platformBone!==-1?{platform:{bone:platformBone,clipName:config.metin2PlatformClip,whole:config.metin2PlatformWhole===true,emitCollision:config.metin2WriteAmphycol!==false}}:{});
   metadata={...metadata,rig:rig.report};
+ }
+ if(config.metin2AnimateWmoDoodads===true&&metadata.type==='WMO'){
+  if(!config.metin2IncludeDoodads||!config.metin2WriteGr2||!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim())throw Error('Animated WMO doodads require baked doodads and native GR2');
+  const combined=require('./Metin2WmoRig').combineWmoRig(obj,selected,t,obj.metin2DoodadRigs||[]);
+  rig=combined.rig;metadata={...metadata,wmoRig:combined.report,...(rig?{rig:rig.report}:{})};
+  if(rig&&((config.metin2Billboards&&obj.meshes.some(m=>m.metin2BillboardParts))||(config.metin2Particles&&Object.values(metadata.sourceParticleModels||{}).some(m=>m.records?.length))))throw Error('Animated WMO v1 cannot combine weighted rig with embedded billboard/particle effects; use separate export or disable these options');
  }
  const originalMaterials=(materials||[]).slice();
  let particles=[];

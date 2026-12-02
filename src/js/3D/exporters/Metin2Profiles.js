@@ -3,7 +3,7 @@
  License: MIT
  */
 'use strict';
-const fields=['metin2Scale','metin2RotationX','metin2RotationY','metin2RotationZ','metin2Pivot','metin2PivotX','metin2PivotY','metin2PivotZ','metin2IncludeDoodads','metin2PreserveFx','metin2AnimateUV','metin2AnimateColor','metin2Billboards','metin2Particles','metin2WriteRig','metin2PlatformBone','metin2PlatformClip','metin2PlatformWhole','metin2WriteAmphycol','metin2WritePreview','metin2WriteGr2','metin2WriteDDS','metin2DDSFormat','metin2TexturePrefix','metin2AllowNonDDS','metin2CalibrationSourceHeight','metin2CalibrationTargetHeight'];
+const fields=['metin2Scale','metin2RotationX','metin2RotationY','metin2RotationZ','metin2Pivot','metin2PivotX','metin2PivotY','metin2PivotZ','metin2IncludeDoodads','metin2PreserveFx','metin2AnimateUV','metin2AnimateColor','metin2Billboards','metin2Particles','metin2WriteRig','metin2AnimateWmoDoodads','metin2PlatformBone','metin2PlatformClip','metin2PlatformWhole','metin2WriteAmphycol','metin2WritePreview','metin2WriteGr2','metin2WriteDDS','metin2DDSFormat','metin2TexturePrefix','metin2AllowNonDDS','metin2CalibrationSourceHeight','metin2CalibrationTargetHeight'];
 function saveProfile(config,name){
  name=String(name||'').trim();
  if(!name||name.length>64||/[\r\n\0]/.test(name))throw Error('Profile name must contain 1–64 characters');
