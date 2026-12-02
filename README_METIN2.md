@@ -714,3 +714,9 @@ rejected, rather than combining incompatible hierarchies or source slot indices.
 Global sequence tracks are not re-converted while external SKEL ANIMs are patched.
 No external SKEL file is needed in the resulting native GR2 runtime. Source game
 file and native Windows acceptance are still required.
+
+## Future character and equipment roadmap
+
+See [Character & Equipment Pipeline](docs/CHARACTER_EQUIPMENT_ROADMAP.md)
+for the planned weapon, armor, creature, pet, mount, retargeting and native
+preview milestones. This is future scope, not an enabled export feature.
