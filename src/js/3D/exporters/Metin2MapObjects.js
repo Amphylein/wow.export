@@ -47,4 +47,30 @@ function buildObjectInventory(parts){
  }
  return {version:1,coordinateSystem:'raw ADT MDDF/MODF position and rotation; not native Metin2 transforms',readyForNativePlacement:false,scope:'Top-level M2 and WMO only; excludes WMO embedded doodads, ground effects and game objects',assets:[...assets.values()],placements:[...unique.values()],unresolved,conflicts};
 }
-module.exports={sourcePlacements,buildObjectInventory};
+// Diagnostic position plan: raw ADT horizontal axes are converted exactly
+// as M2Renderer/WMORenderer do, then projected onto makeGrid's positive
+// local terrain axes. Do not treat this as the native AreaData convention.
+function planObjectPositions(inventory,{sourceOrigin,verticalOrigin,mapSize,cmPerWowUnit=96,zOffsetCm=1000}){
+ if(inventory?.version!==1||!Array.isArray(inventory.placements)||!Array.isArray(inventory.unresolved)||!Array.isArray(inventory.conflicts))throw Error('Invalid source object inventory');
+ if(!Array.isArray(sourceOrigin)||sourceOrigin.length!==2||!sourceOrigin.every(Number.isFinite)||!Number.isFinite(verticalOrigin)||!Array.isArray(mapSize)||mapSize.length!==2||!mapSize.every(n=>Number.isInteger(n)&&n>=1&&n<=256)||cmPerWowUnit!==96||zOffsetCm!==1000)throw Error('Invalid terrain origin for object plan');
+ const base=51200/3,sectorCm=25600,extent=mapSize.map(n=>n*sectorCm);
+ const conflicted=new Set(inventory.conflicts.map(c=>c.key)),seen=new Set(),positions=[],outside=[],blocked=[];
+ for(const p of inventory.placements){
+  if(!['M2','WMO'].includes(p.type)||!uint(p.uniqueId,0xffffffff)||!uint(p.fileDataID,0xffffffff)||!p.fileDataID||!uint(p.scaleRaw,65535))throw Error('Invalid object inventory placement');
+  const key=p.type+':'+p.uniqueId;
+  if(seen.has(key))throw Error('Duplicate object inventory placement '+key);
+  seen.add(key);
+  const [px,py,pz]=vec3(p.position);
+  const x=(sourceOrigin[0]-(base-px))*cmPerWowUnit;
+  const y=(sourceOrigin[1]-(base-pz))*cmPerWowUnit;
+  const z=(py-verticalOrigin)*cmPerWowUnit+zOffsetCm;
+  const record={type:p.type,uniqueId:p.uniqueId,fileDataID:p.fileDataID,mapLocalCm:[x,y,z],sourceRotation:vec3(p.rotation),scaleRaw:p.scaleRaw};
+  if(conflicted.has(key)){blocked.push({...record,reason:'Conflicting source records'});continue;}
+  // Use half-open bounds and preserve off-map origins for review (a large
+  // WMO can intersect the selection even when its origin is outside).
+  if(x<0||y<0||x>=extent[0]||y>=extent[1]){outside.push(record);continue;}
+  positions.push({...record,sector:[Math.floor(x/sectorCm),Math.floor(y/sectorCm)]});
+ }
+ return {version:1,readyForNativePlacement:false,coordinateSystem:'Positive map-local terrain X/Y and absolute converted Z, cm; not AreaData coordinates',sourceOrigin,verticalOrigin,mapSize,positions,outside,blocked,unresolvedCount:inventory.unresolved.length};
+}
+module.exports={sourcePlacements,buildObjectInventory,planObjectPositions};

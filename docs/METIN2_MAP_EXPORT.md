@@ -402,3 +402,19 @@ require an updated bundle). Synthetic area coverage, repeated IDs,
 axis orientation and horizontal/vertical texture seams plus the full
 pure converter self-test passed in a JavaScript isolate. Native Node
 and WorldEditor visual acceptance are pending.
+
+## M3b — diagnostic object position plan
+
+When importing an experimental object-inventory bundle, the converter now
+writes wow-object-positions.json beside wow-import.json. It derives
+map-local positive X/Y coordinates from the map-viewer placement convention
+(MAP_COORD_BASE = 51200/3) and the root MCNK source origin, and absolute
+converted Z from the same water-adjusted vertical origin as terrain.
+The plan assigns in-bounds origins to 256 m terrain sectors and retains
+out-of-bounds origins for review (large WMOs may intersect the map).
+Conflicting source instances are blocked. No AreaData entries, GR2s,
+properties, rotations or collision files are written; native model pivot,
+coordinate handedness, WMO scaling and placement remain unvalidated.
+Five pure inventory/position regression tests and the converter pure
+self-test passed in a JavaScript isolate. Native CLI/GUI and editor tests
+remain pending.

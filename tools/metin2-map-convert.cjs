@@ -344,6 +344,7 @@ function selftest(){
 
 const fs=require("node:fs"),path=require("node:path");
 const {inspectDDS}=require("../src/js/3D/exporters/Metin2DDSValidation");
+const {planObjectPositions}=require("../src/js/3D/exporters/Metin2MapObjects");
 
 function readBundle(root){
  const manifest=JSON.parse(fs.readFileSync(path.join(root,"terrain-bundle.json"),"utf8"));
@@ -364,7 +365,13 @@ function readBundle(root){
  });
  const ids=Object.keys(mapping);
  if(ids.length!==files.length||new Set(Object.values(mapping)).size!==files.length||Object.values(mapping).some(i=>i<1||i>files.length)||new Set(files.map(e=>e.name.toLowerCase())).size!==files.length)throw Error("invalid bundle texture mapping");
- return {manifest,setName,setFile,files};
+ let objectInventory=null;
+ if(manifest.objectInventory){
+ if(manifest.objectInventory.path!=="objects/inventory.json")throw Error("invalid object inventory path");
+ objectInventory=JSON.parse(fs.readFileSync(path.join(root,"objects","inventory.json"),"utf8"));
+ if(!Array.isArray(objectInventory.placements)||objectInventory.placements.length!==manifest.objectInventory.placementCount||!Array.isArray(objectInventory.unresolved)||objectInventory.unresolved.length!==manifest.objectInventory.unresolved||!Array.isArray(objectInventory.conflicts)||objectInventory.conflicts.length!==manifest.objectInventory.conflicts)throw Error("object inventory count mismatch");
+ }
+ return {manifest,setName,setFile,files,objectInventory};
 }
 function installBundleFile(source,dest,created){
  fs.mkdirSync(path.dirname(dest),{recursive:true});
@@ -464,6 +471,10 @@ function main(){
  const area=path.join(dir,"AreaProperty.txt");if(fs.existsSync(area)){const s=fs.readFileSync(area,"utf8");fs.writeFileSync(area,s.replace(/^(\s*AreaName\s+).*$/mi,(_,prefix)=>prefix+JSON.stringify(sector(x,y))).replace(/^(\s*NumWater\s+)\d+/mi,(m,prefix)=>water?prefix+water.count:m));}
  }
  fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:originalMinH,sourceMaxHeight:originalMaxH,verticalOrigin:g.minH,cmPerWowUnit:96,zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,liquidSummary,waterTypes,templateFree:!source,limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
+ if(bundle?.objectInventory){
+ const plan=planObjectPositions(bundle.objectInventory,{sourceOrigin:[g.maxX,g.maxY],verticalOrigin:g.minH,mapSize:[g.countX,g.countY]});
+ fs.writeFileSync(path.join(stage,"wow-object-positions.json"),JSON.stringify(plan,null,2));
+ }
  if(bundle){
  const ddsDir=path.resolve(options["--dds-dir"]||bundle.manifest.texturePrefix),setsDir=path.resolve(options["--textureset-dir"]);
  for(const dir of [ddsDir,setsDir])if(dir===output||dir.startsWith(output+path.sep)||(source&&(dir===source||dir.startsWith(source+path.sep))))throw Error("asset directories must be outside template/output map");
