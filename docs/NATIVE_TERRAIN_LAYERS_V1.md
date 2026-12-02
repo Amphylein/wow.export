@@ -62,3 +62,27 @@ IDs, cross-sector gutters, opaque ground, texture-set index mapping,
 patch culling, streaming, old maps, and performance. Height-aware
 blending and vertex tint are later work; modern viewer shader uses
 height-dependent weighting, unlike the ordinary legacy sequential shader.
+
+## Native bound sidecar v1 (experimental)
+
+`node tools/metin2-install-terrain-splats.cjs BUNDLE MAP YMIR_ROOT` installs
+only new `wow-splat-bound.bin` files after checking source ADT list, origin,
+map size, exact existing tile.raw, active TextureSet mapping and verified
+opaque DDS (including the existing opacity-repair names). No model export,
+map regeneration or edits to Setting.txt. Close the editor first. Existing
+identical sidecars are reused; conflicting files are refused. Remove the
+bound sidecars (keep a backup) to use the unchanged legacy renderer path.
+
+WSB1: ASCII magic, u16 version=1, u16 path count, 66564 exact legacy tile
+bytes, then path count entries (u16 byte length + ASCII path in index order),
+then the complete WSPL payload documented above. Native reader checks exact
+legacy tile bytes, texture order, sector, bounds and coverage. Path compare
+normalizes slash and ASCII case. This is not a cryptographic runtime signature.
+Native editor texture painting is read-only in the initial integration; do not
+edit/reorder its TextureSet. Height-aware blending and full editing remain open.
+
+Installation also creates `wow-splat-readonly.txt` at the map root. The
+WorldEditor staged overlay uses that marker to disable native texture
+painting and ImGui texture-set edits. Move it out with all bound sidecars
+for a legacy A/B test. The native source candidate is in AC_work and the
+staged installer in WorldEditor-Renewal; actual Windows acceptance pending.

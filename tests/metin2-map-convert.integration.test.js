@@ -74,3 +74,27 @@ test('shared CLI/GUI converter creates terrain, revised TextureSet, native objec
   assert.throws(()=>runConverter([...args,'--out',path.join(f.ymir,'map_invalid_env'),'--environment','c1.msenv']),/Specify both/);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('installed opacity repair and splat sidecars preserve native map data; refuse edited tiles',()=>{
+ const {repairInstalledTerrain}=require('../src/js/3D/exporters/Metin2TerrainOpacity');
+ const {install}=require('../tools/metin2-install-terrain-splats.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-splat-install-'));
+ try{
+  const f=fixture(root),out=path.join(f.ymir,'map_splats');
+  runConverter(['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir,'--out',out]);
+  assert.throws(()=>install(f.bundle,out,f.ymir,()=>{}),/not opaque/);
+  repairInstalledTerrain({bundleRoot:f.bundle,mapDir:out,ymirRoot:f.ymir});
+  const tileFile=path.join(out,'000000','tile.raw'),original=fs.readFileSync(tileFile),setting=fs.readFileSync(path.join(out,'Setting.txt'));
+  const changed=Buffer.from(original);changed[0]=0;fs.writeFileSync(tileFile,changed);
+  assert.throws(()=>install(f.bundle,out,f.ymir,()=>{}),/tile.raw differs/);
+  assert.equal(fs.existsSync(path.join(out,'000000','wow-splat-bound.bin')),false);
+  assert.equal(fs.existsSync(path.join(out,'wow-splat-readonly.txt')),false);
+  fs.writeFileSync(tileFile,original);
+  assert.deepEqual(install(f.bundle,out,f.ymir,()=>{}),{installed:4,sectors:4});
+  const sidecar=fs.readFileSync(path.join(out,'000000','wow-splat-bound.bin'));
+  assert.equal(sidecar.toString('ascii',0,4),'WSB1');assert.deepEqual(sidecar.subarray(8,8+original.length),original);
+  assert.deepEqual(fs.readFileSync(tileFile),original);assert.deepEqual(fs.readFileSync(path.join(out,'Setting.txt')),setting);
+  assert.equal(fs.readFileSync(path.join(out,'wow-splat-readonly.txt'),'utf8'),'wow-splat-bound-v1\n');
+  assert.deepEqual(install(f.bundle,out,f.ymir,()=>{}),{installed:0,sectors:4});
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
