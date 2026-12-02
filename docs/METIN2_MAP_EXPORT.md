@@ -418,3 +418,26 @@ coordinate handedness, WMO scaling and placement remain unvalidated.
 Five pure inventory/position regression tests and the converter pure
 self-test passed in a JavaScript isolate. Native CLI/GUI and editor tests
 remain pending.
+
+## M3c — experimental native model batch (separate export mode)
+
+Choose "Export Metin2 Terrain + Native Models (experimental)" to export
+terrain, object inventory and one native M2/WMO asset per type/FileDataID.
+The mode calls the existing M2Exporter/WMOExporter native static profile.
+Configure native Granny GR2, exact AMPHYCOL generator and Texconv paths,
+enable GR2/DDS/AMPHYCOL, model textures and alpha, set model scale to 96,
+original pivot, zero XYZ rotation, and an explicit game texture prefix.
+Disable WMO doodad baking and automatic DDS mirror for this staged export.
+The current model profile is used; WMO internal sets are not selected.
+Model files stay under objects/models/<type>_<FileDataID>/ with original
+basename plus ID. Source reports are checked for native readback and matching
+transform; original empty collision is explicitly reported, never invented.
+Failed model folders are removed and their failures recorded in
+objects/model-export.json. The terrain-only and inventory-only modes
+remain available. Model assets are not installed into the game path and
+AreaData/properties remain untouched; referenced DDS must be installed
+before native use. Per-instance scale and rotation are not yet applied.
+The cache is scoped to one bundle, not reused across source builds.
+Cross-bundle caching requires verified build, dependency and profile
+identity. Four JS regressions (including mocked batch I/O) passed in an
+isolate; native Windows export/GR2/AMPHYCOL runtime remains untested.

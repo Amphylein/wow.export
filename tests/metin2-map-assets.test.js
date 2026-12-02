@@ -1,0 +1,40 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {assetExportProfile,modelJobs,checkModelReport,exportMapModels}=require('../src/js/3D/exporters/Metin2MapAssets');
+const item={type:'M2',fileDataID:17,sourceName:'world/tree.m2'};
+const inv={version:1,assets:[item,item,{...item,type:'WMO'}]};
+const profile={metin2WriteGr2:true,metin2WriteDDS:true,metin2WriteAmphycol:true,modelsExportTextures:true,modelsExportAlpha:true,metin2Gr2ConverterPath:'gr2.exe',metin2GeneratorPath:'col.exe',metin2TexconvPath:'texconv.exe',metin2Scale:96,metin2TexturePrefix:'d:/ymir work/wow'};
+const report=(j,n=1)=>({version:2,source:{type:j.type,fileDataID:j.fileDataID},units:'centimetres',axis:'Z-up',scale:96,pivotMode:'original',rotationDegreesXYZ:[0,0,0],gr2:{backend:'granny-sdk',nativeDecoder:'native-read-pass',roundtripGeometry:'pass',outputTriangles:3},collisionTriangles:n,amphycolWritten:!!n,validation:n?'reader-validated':'not-run',dds:[]});
+test('map profile enforces matching unit scale and no external side effects',()=>{
+ assetExportProfile(profile);
+ assert.throws(()=>assetExportProfile({...profile,metin2Scale:100}),/scale 96/);
+ assert.throws(()=>assetExportProfile({...profile,metin2MirrorDDS:true}),/mirror/);
+ assert.throws(()=>assetExportProfile({...profile,metin2IncludeDoodads:true}),/doodad/);
+});
+test('deduplicate model assets by type and ID, sanitize source basename',()=>{
+ const jobs=modelJobs(inv);assert.equal(jobs.length,2);
+ assert.equal(jobs[0].stem,'tree_17');assert.equal(jobs[1].folder,'wmo_17');
+ assert.equal(modelJobs({version:1,assets:[{...item,sourceName:'../../bad name!.m2'}]})[0].stem,'bad_name_17');
+ assert.throws(()=>modelJobs({version:1,assets:[{...item,fileDataID:-1}]}),/Invalid/);
+});
+test('reject invalid native reports; no original collision is explicit',()=>{
+ const j=modelJobs(inv)[0];
+ assert.equal(checkModelReport(j,report(j)),'generated');
+ assert.equal(checkModelReport(j,report(j,0)),'no-source-collision');
+ assert.throws(()=>checkModelReport(j,{...report(j),scale:1}),/transform/);
+ assert.throws(()=>checkModelReport(j,{...report(j),amphycolWritten:false}),/collision/);
+});
+test('convert once per unique model, clean failures, preserve successful assets',async()=>{
+ const dirs=new Set(),data=new Map(),calls=[];
+ const io={mkdir:async p=>{if(dirs.has(p))throw Error('exists');dirs.add(p);},readFile:async p=>{if(!data.has(p))throw Error('missing');return data.get(p);},lstat:async p=>({isFile:()=>data.has(p),size:1}),rm:async p=>{dirs.delete(p);for(const k of data.keys())if(k.startsWith(p+'/'))data.delete(k);}};
+ const join=(...a)=>a.join('/');
+ const r=await exportMapModels(inv,{io,join,root:'models',convert:async(j,out)=>{
+  calls.push(j.key);const stem=out.replace(/\.obj$/,'.metin2');
+  data.set(stem+'.gr2','gr2');
+  if(j.type==='WMO')throw Error('native failure');
+  data.set(stem+'.collision.json',JSON.stringify(report(j,0)));
+ }});
+ assert.deepEqual(calls,['M2:17','WMO:17']);assert.equal(r.converted,1);assert.equal(r.failed,1);
+ assert.equal(r.assets[0].collision,'no-source-collision');assert.equal(r.assets[1].status,'failed');
+ assert.equal(dirs.has('models/wmo_17'),false);assert.equal(dirs.has('models/m2_17'),true);
+});

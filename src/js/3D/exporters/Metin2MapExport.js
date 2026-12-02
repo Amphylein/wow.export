@@ -5,6 +5,7 @@ const {prepareTextures}=require('./Metin2NativeAdapters');
 const {mirrorDDS}=require('./Metin2DDSMirror');
 const {publishTextureIndex}=require('./Metin2TextureStore');
 const {sourcePlacements,buildObjectInventory}=require('./Metin2MapObjects');
+const {assetExportProfile,exportMapModels}=require('./Metin2MapAssets');
 
 function selection(tiles){
  const sorted=[...new Set(tiles)].sort((a,b)=>a-b);
@@ -60,8 +61,9 @@ function usedTextureIDs(adt,ids,counts){
  if(ids.size>255)throw Error('Selection uses over 255 terrain textures; export a smaller region');
 }
 // Dependency injection keeps CASC/BLP and NW.js out of synthetic tests.
-async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,includeObjectInventory=false,cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex}){
+async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,includeObjectInventory=false,convertModel=null,cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex}){
  const sorted=selection(tiles);
+ if(convertModel){if(!includeObjectInventory)throw Error("Model export requires object inventory");assetExportProfile(config,process.env); }
  if(!/^[a-z0-9_-]+$/i.test(mapDir))throw Error('Invalid map directory');
  const prefix=String(config.metin2TexturePrefix||'d:/ymir work/terrain/wow').trim().replace(/\\/g,'/').replace(/\/+$/,'');
  if(!/^d:\/ymir work\/[a-z0-9_ /-]+$/i.test(prefix)||prefix.split('/').some(s=>s==='.'||s==='..'))throw Error('Set a game texture prefix under d:/ymir work/');
@@ -118,9 +120,11 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   const textureSetPath='textureset\\'+label+'.txt';
   const inventory=includeObjectInventory?buildObjectInventory(objectParts):null;
   if(inventory)await fs.writeFile(path.join(stage,'objects','inventory.json'),JSON.stringify(inventory,null,2)+'\n',{flag:'wx'});
+  const modelExport=convertModel?await exportMapModels(inventory,{io:fs,join:path.join,root:path.join(stage,'objects','models'),convert:convertModel,cancel,progress}):null;
+  if(modelExport)await fs.writeFile(path.join(stage,'objects','model-export.json'),JSON.stringify(modelExport,null,2)+'\n',{flag:'wx'});
   await fs.writeFile(path.join(sets,label+'.txt'),set.text,{flag:'wx'});
   await fs.writeFile(path.join(stage,'texture-map.json'),JSON.stringify(set.mapping,null,2)+'\n',{flag:'wx'});
-  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,...(inventory?{objectInventory:{path:'objects/inventory.json',assetCount:inventory.assets.length,placementCount:inventory.placements.length,unresolved:inventory.unresolved.length,conflicts:inventory.conflicts.length}}:{}),limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No objects or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
+  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,...(inventory?{objectInventory:{path:'objects/inventory.json',assetCount:inventory.assets.length,placementCount:inventory.placements.length,unresolved:inventory.unresolved.length,conflicts:inventory.conflicts.length}}:{}),...(modelExport?{modelExport:{path:'objects/model-export.json',converted:modelExport.converted,failed:modelExport.failed}}:{}),limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No native object placement or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
   await fs.rm(work,{recursive:true,force:true});
   cancel();await fs.rename(stage,final);
   return {directory:final,textureCount:ordered.length,textureSet:textureSetPath};

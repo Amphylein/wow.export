@@ -15,6 +15,7 @@ const ADTLoader = require('../3D/loaders/ADTLoader');
 const { exportTerrainBundle } = require('../3D/exporters/Metin2MapExport');
 const ExportHelper = require('../casc/export-helper');
 const WMOExporter = require('../3D/exporters/WMOExporter');
+const M2Exporter = require('../3D/exporters/M2Exporter');
 const WMOLoader = require('../3D/loaders/WMOLoader');
 const TiledPNGWriter = require('../tiled-png-writer');
 const PNGWriter = require('../png-writer');
@@ -634,8 +635,8 @@ module.exports = {
 				await this.export_selected_map_as_png();
 			else if (format === 'RAW')
 				await this.export_selected_map_as_raw();
-			else if (format === 'METIN2_TERRAIN' || format === 'METIN2_OBJECT_INVENTORY')
-				await this.export_selected_map_as_metin2_terrain(format === 'METIN2_OBJECT_INVENTORY');
+			else if (format === 'METIN2_TERRAIN' || format === 'METIN2_OBJECT_INVENTORY' || format === 'METIN2_OBJECT_MODELS')
+				await this.export_selected_map_as_metin2_terrain(format !== 'METIN2_TERRAIN', format === 'METIN2_OBJECT_MODELS');
 			else if (format === 'MINIMAP')
 				await this.export_selected_minimap_tiles();
 			else if (format === 'HEIGHTMAPS')
@@ -689,13 +690,23 @@ module.exports = {
 			helper.finish();
 		},
 
-		async export_selected_map_as_metin2_terrain(includeObjectInventory = false) {
+		async export_selected_map_as_metin2_terrain(includeObjectInventory = false, includeModels = false) {
 			const tiles = [...this.$core.view.mapViewerSelection];
 			const helper = new ExportHelper(1, 'Metin2 terrain bundle');
 			helper.start();
 			try {
 				const result = await exportTerrainBundle({
 					tiles, mapDir: selected_map_dir, includeObjectInventory,
+					convertModel: includeModels ? async (job, out) => {
+						const data = await this.$core.view.casc.getFile(job.fileDataID);
+						if (job.type === 'M2') {
+							const exporter = new M2Exporter(data, [], job.fileDataID);
+							await exporter.exportAsOBJ(out, false, helper, [], true);
+						} else {
+							const exporter = new WMOExporter(data, job.fileDataID);
+							await exporter.exportAsOBJ(out, helper, [], false, true);
+						}
+					} : null,
 					outputRoot: ExportHelper.getExportPath(path.join('maps', selected_map_dir, 'metin2')),
 					config: this.$core.view.config, casc: this.$core.view.casc, listfile, WDTLoader, ADTLoader, BLPFile,
 					cancel: () => { if (this.$core.view.exportCancelled) throw Error('Export cancelled'); },
