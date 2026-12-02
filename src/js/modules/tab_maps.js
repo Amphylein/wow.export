@@ -634,8 +634,8 @@ module.exports = {
 				await this.export_selected_map_as_png();
 			else if (format === 'RAW')
 				await this.export_selected_map_as_raw();
-			else if (format === 'METIN2_TERRAIN')
-				await this.export_selected_map_as_metin2_terrain();
+			else if (format === 'METIN2_TERRAIN' || format === 'METIN2_OBJECT_INVENTORY')
+				await this.export_selected_map_as_metin2_terrain(format === 'METIN2_OBJECT_INVENTORY');
 			else if (format === 'MINIMAP')
 				await this.export_selected_minimap_tiles();
 			else if (format === 'HEIGHTMAPS')
@@ -689,13 +689,13 @@ module.exports = {
 			helper.finish();
 		},
 
-		async export_selected_map_as_metin2_terrain() {
+		async export_selected_map_as_metin2_terrain(includeObjectInventory = false) {
 			const tiles = [...this.$core.view.mapViewerSelection];
 			const helper = new ExportHelper(1, 'Metin2 terrain bundle');
 			helper.start();
 			try {
 				const result = await exportTerrainBundle({
-					tiles, mapDir: selected_map_dir,
+					tiles, mapDir: selected_map_dir, includeObjectInventory,
 					outputRoot: ExportHelper.getExportPath(path.join('maps', selected_map_dir, 'metin2')),
 					config: this.$core.view.config, casc: this.$core.view.casc, listfile, WDTLoader, ADTLoader, BLPFile,
 					cancel: () => { if (this.$core.view.exportCancelled) throw Error('Export cancelled'); },

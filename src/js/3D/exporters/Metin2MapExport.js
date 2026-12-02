@@ -4,6 +4,7 @@ const crypto=require('node:crypto');
 const {prepareTextures}=require('./Metin2NativeAdapters');
 const {mirrorDDS}=require('./Metin2DDSMirror');
 const {publishTextureIndex}=require('./Metin2TextureStore');
+const {sourcePlacements,buildObjectInventory}=require('./Metin2MapObjects');
 
 function selection(tiles){
  const sorted=[...new Set(tiles)].sort((a,b)=>a-b);
@@ -59,7 +60,7 @@ function usedTextureIDs(adt,ids,counts){
  if(ids.size>255)throw Error('Selection uses over 255 terrain textures; export a smaller region');
 }
 // Dependency injection keeps CASC/BLP and NW.js out of synthetic tests.
-async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex}){
+async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,includeObjectInventory=false,cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex}){
  const sorted=selection(tiles);
  if(!/^[a-z0-9_-]+$/i.test(mapDir))throw Error('Invalid map directory');
  const prefix=String(config.metin2TexturePrefix||'d:/ymir work/terrain/wow').trim().replace(/\\/g,'/').replace(/\/+$/,'');
@@ -75,7 +76,8 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   cancel();const wdtData=await casc.getFileByName(base+'.wdt');
   await wdtData.writeToFile(path.join(raw,mapDir+'.wdt'));
   const wdt=new WDTLoader(wdtData);await wdt.load();
-  const ids=new Set(),scaleCounts=new Map();
+  const ids=new Set(),scaleCounts=new Map(),objectParts=[];
+  if(includeObjectInventory)await fs.mkdir(path.join(stage,"objects"));
   for(let i=0;i<sorted.length;i++){
    cancel();const tile=sorted[i],tileName=mapDir+'_'+Math.floor(tile/64)+'_'+(tile%64),prefixPath=base+'_'+Math.floor(tile/64)+'_'+(tile%64);
    progress('Reading terrain ADTs',i+1,sorted.length);
@@ -85,6 +87,15 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
    await root.writeToFile(path.join(raw,tileName+'.adt'));
    await tex.writeToFile(path.join(raw,tileName+'_tex0.adt'));
    const adt=new ADTLoader(tex);adt.loadTex(wdt);usedTextureIDs(adt,ids,scaleCounts);
+   if(includeObjectInventory){
+    cancel();
+    const objID=entry?.obj0ADT||listfile.getByFilename(prefixPath+'_obj0.adt');
+    if(!objID)throw Error('Missing object ADT for '+tileName);
+    const obj=await casc.getFile(objID);
+    await obj.writeToFile(path.join(stage,'objects',tileName+'_obj0.adt'));
+    const placementADT=new ADTLoader(obj);placementADT.loadObj();
+    objectParts.push(sourcePlacements(placementADT,listfile,tileName));
+   }
   }
   const materials=[],ordered=[...ids].sort((a,b)=>a-b);
   for(let i=0;i<ordered.length;i++){
@@ -105,9 +116,11 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   const mirrored=await mirror(converted.files,work,dds,cfg,created,cancel);
   await publish(converted.roots,converted.entries,created,cancel);
   const textureSetPath='textureset\\'+label+'.txt';
+  const inventory=includeObjectInventory?buildObjectInventory(objectParts):null;
+  if(inventory)await fs.writeFile(path.join(stage,'objects','inventory.json'),JSON.stringify(inventory,null,2)+'\n',{flag:'wx'});
   await fs.writeFile(path.join(sets,label+'.txt'),set.text,{flag:'wx'});
   await fs.writeFile(path.join(stage,'texture-map.json'),JSON.stringify(set.mapping,null,2)+'\n',{flag:'wx'});
-  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No objects or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
+  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,...(inventory?{objectInventory:{path:'objects/inventory.json',assetCount:inventory.assets.length,placementCount:inventory.placements.length,unresolved:inventory.unresolved.length,conflicts:inventory.conflicts.length}}:{}),limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No objects or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
   await fs.rm(work,{recursive:true,force:true});
   cancel();await fs.rename(stage,final);
   return {directory:final,textureCount:ordered.length,textureSet:textureSetPath};

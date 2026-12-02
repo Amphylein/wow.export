@@ -308,6 +308,7 @@ const makeNewView = () => {
 			{ label: 'Export Minimap Tiles', value: 'MINIMAP' },
 			{ label: 'Export Raw', value: 'RAW' },
 			{ label: 'Export Metin2 Terrain + DDS', value: 'METIN2_TERRAIN' },
+			{ label: 'Export Metin2 Terrain + Object Inventory (experimental)', value: 'METIN2_OBJECT_INVENTORY' },
 			{ label: 'Export Heightmaps', value: 'HEIGHTMAPS' }
 		],
 		menuButtonTextureQuality: [

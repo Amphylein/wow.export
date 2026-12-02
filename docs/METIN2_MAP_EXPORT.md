@@ -362,3 +362,26 @@ DDS identities are reusable. Import to a new map directory. This does
 not fix exact blending, missing textures or shadow/environment issues.
 Four pure JS regression tests executed in an isolate; native GUI and
 WorldEditor visual validation pending.
+
+## M3a — opt-in source object inventory (experimental)
+
+The separate GUI mode "Export Metin2 Terrain + Object Inventory
+(experimental)" exports the same terrain bundle plus raw _obj0 ADTs in
+objects/ and objects/inventory.json. It reads the existing ADTLoader MDDF
+and MODF structures and resolves modern direct FileDataIDs or name tables
+using the map viewer conventions. Source transforms, flags, raw scale and
+WMO set metadata are retained, and duplicate instances across tiles are
+deduplicated by type/uniqueId. Conflicting repeated records and unresolved
+source IDs are recorded for review; the inventory is explicitly not ready
+for native placement. Assets are counted once by type/FileDataID. WMO
+embedded doodads, ground effects and game objects are not enumerated.
+
+Next separate milestones: validate map coordinate/rotation/pivot and scale
+against native placement, reuse the existing GR2/DDS/AMPHYCOL exporter,
+install assets with provenance, generate collision-safe YPRT building
+properties and native AreaData, and integrate the existing
+WorldEditor generate-bindings.js. Do not invent a collision for visual-only
+assets; explicit noncolliding decisions are required. No model conversion,
+properties, or placement are performed by M3a. Existing terrain-only mode
+is unchanged. Three pure inventory regressions passed in an isolate; GUI
+CASC and native Node tests remain pending.
