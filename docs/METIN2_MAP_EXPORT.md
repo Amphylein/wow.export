@@ -274,3 +274,35 @@ real texture tiling, water orientation and visual quality remain pending.
 The terrain bundle importer now uses the same legacy DDS validator as the model exporter. It rejects invalid headers, non-DXT5 terrain files, incomplete mip chains, truncated or surplus payloads, and mismatched manifest width/height/mips/format before map creation. SHA256 and TextureSet index checks remain in place. The model validator was extracted unchanged into a shared module.
 
 Run `node --test tests/metin2-dds-validation.test.js` and `node tools/metin2-map-convert.cjs --self-test`. The five DDS regression cases were executed in a JavaScript isolate with a byte-buffer fixture, not the native Node test runner; converter pure self-tests passed. Real Texconv and WorldEditor acceptance remain pending.
+
+
+## M2e — water import diagnostics and deferred roadmap
+
+Inspect the bundle before selecting water types. Each tile's liquidSummary
+now includes byType: flat counts nonempty, geometrically supported flat
+layers, imported/unselected partition flat, and nonFlat, invalidDimensions
+and empty explain other skipped layers. These are counts of MH2O layers,
+not water area. Inspection without --water-types does not import any water.
+Verify LiquidType IDs against the actual source build; the diagnostics do not
+classify water versus magma or other liquids. After identifying the desired
+IDs, repeat inspection with --water-types ID1,ID2 to preview the selection,
+then use the same option on the conversion command. Empty layers are not
+published. Non-flat liquids remain unsupported.
+
+Regression: node tools/metin2-map-convert.cjs --self-test. The pure
+self-test (including binary MH2O fixtures for selected/unselected flat,
+non-flat, empty, invalid dimensions and dry ADTs) passed in a JavaScript
+isolate. Native Node CLI and real Windows/CASC/Texconv/WorldEditor
+acceptance were not run in this development environment.
+
+### Deferred: caves and multilevel terrain
+
+Only after a complete terrain/DDS/TextureSet/water import has passed native
+acceptance: define a backward-compatible optional terrain hole mask,
+preserve low/high ADT masks with verified orientation, coordinate renderer
+indices/LOD/shadows, matching Jolt triangle omission, and WMO cave geometry
+and collision with the editor and model-export workstreams. Add editor hole
+painting and test height queries, camera and playtest. Server Z-aware
+movement, combat, spawning, persistence and navigation are separate later
+milestones. Do not start a full terrain engine replacement or continent
+streaming for this milestone. Holes remain filled in the current exporter.

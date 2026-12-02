@@ -117,10 +117,10 @@ function nativeTiles(g,sx,sy,mapping){
 
 function parseFlatLiquids(bytes,rootChunks,allowedTypes){
  const top=chunks(bytes).find(c=>c.tag==="MH2O");
- if(!top)return {imported:0,skipped:0,types:{}};
+ if(!top)return {imported:0,skipped:0,types:{},byType:{}};
  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),base=top.start,len=top.size;
  if(len<3072)throw Error("short MH2O");
- const types={},summary={imported:0,skipped:0,types};
+ const types={},byType={},summary={imported:0,skipped:0,types,byType};
  const bound=(offset,size)=>{if(offset<3072||size<0||offset+size>len)throw Error("invalid MH2O offset");return base+offset;};
  // Header slots are in row-major indexY/indexX order, not file order.
  for(const c of rootChunks){
@@ -134,18 +134,22 @@ function parseFlatLiquids(bytes,rootChunks,allowedTypes){
  for(let j=0;j<n;j++){
  const p=start+j*24,type=v.getUint16(p,true),lo=v.getFloat32(p+4,true),hi=v.getFloat32(p+8,true);
  types[type]=(types[type]||0)+1;
+ const stats=byType[type]||=( {flat:0,nonFlat:0,invalidDimensions:0,empty:0,unselected:0,imported:0} );
  const liquidObject=v.getUint16(p+2,true),bm=v.getUint32(p+16,true);
  // Match ADTLoader: legacy vertex-format identifiers imply full chunk dimensions.
  const x=liquidObject<=41?0:bytes[p+12],y=liquidObject<=41?0:bytes[p+13],w=liquidObject<=41?8:bytes[p+14],h=liquidObject<=41?8:bytes[p+15];
  if(!Number.isFinite(lo)||!Number.isFinite(hi)||hi<lo)throw Error("invalid liquid height");
- if(!allowedTypes.includes(type)||hi-lo>0.01){summary.skipped++;continue;}
- if(!w||!h||x+w>8||y+h>8){summary.skipped++;continue;}
+ if(hi-lo>0.01){stats.nonFlat++;summary.skipped++;continue;}
+ if(!w||!h||x+w>8||y+h>8){stats.invalidDimensions++;summary.skipped++;continue;}
  const b=bm?bound(bm,Math.ceil(w*h/8)):0;
  const mask=new Uint8Array(64);
  for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){
  const bit=yy*w+xx;if(!bm||(bytes[b+(bit>>3)]&(1<<(bit&7))))mask[(y+yy)*8+x+xx]=1;
  }
- c.water.push({height:(lo+hi)/2,mask});summary.imported++;
+ if(!mask.some(Boolean)){stats.empty++;summary.skipped++;continue;}
+ stats.flat++;
+ if(!allowedTypes.includes(type)){stats.unselected++;summary.skipped++;continue;}
+ c.water.push({height:(lo+hi)/2,mask});stats.imported++;summary.imported++;
  }
  }
  return summary;
@@ -268,7 +272,21 @@ function selftest(){
  const mh=new Uint8Array(3072+24+1),mv=new DataView(mh.buffer);
  mv.setUint32(0,3072,true);mv.setUint32(4,1,true);mv.setUint16(3072,1,true);mv.setUint16(3074,42,true);mv.setFloat32(3076,10,true);mv.setFloat32(3080,10,true);mh[3086]=2;mh[3087]=2;mv.setUint32(3088,3096,true);mh[3096]=5;
  const summary=parseFlatLiquids(block("MH2O",mh),[{indexX:0,indexY:0,water:[]}],[1]);
- if(summary.imported!==1)throw Error("MH2O fixture");
+ if(summary.imported!==1||summary.byType[1].flat!==1||summary.byType[1].imported!==1)throw Error("MH2O fixture");
+ const diagnostic=parseFlatLiquids(block("MH2O",mh),[{indexX:0,indexY:0}],[]);
+ if(diagnostic.imported!==0||diagnostic.skipped!==1||diagnostic.byType[1].flat!==1||diagnostic.byType[1].unselected!==1)throw Error("MH2O unselected diagnostic");
+ mv.setFloat32(3080,12,true);
+ const slope=parseFlatLiquids(block("MH2O",mh),[{indexX:0,indexY:0}],[1]);
+ if(slope.byType[1].nonFlat!==1||slope.byType[1].flat!==0||slope.imported!==0)throw Error("MH2O slope diagnostic");
+ mv.setFloat32(3080,10,true);mh[3096]=0;
+ const empty=parseFlatLiquids(block("MH2O",mh),[{indexX:0,indexY:0}],[1]);
+ if(empty.byType[1].empty!==1||empty.byType[1].flat!==0||empty.imported!==0)throw Error("MH2O empty diagnostic");
+ mh[3096]=5;mh[3086]=9;
+ const invalid=parseFlatLiquids(block("MH2O",mh),[{indexX:0,indexY:0}],[1]);
+ if(invalid.byType[1].invalidDimensions!==1||invalid.imported!==0)throw Error("MH2O dimensions diagnostic");
+ mh[3086]=2;
+ const dry=parseFlatLiquids(block("MVER",version),[],[]);
+ if(Object.keys(dry.byType).length||dry.imported||dry.skipped)throw Error("dry ADT diagnostic");
  const legacy=new Uint8Array(3072+24+8),legacyView=new DataView(legacy.buffer);
  legacyView.setUint32(0,3072,true);legacyView.setUint32(4,1,true);
  legacyView.setUint16(3072,2,true);legacyView.setUint16(3074,2,true);
@@ -295,7 +313,7 @@ function selftest(){
  let failed=false;try{validateBundleTextureSet(sampleSet,[{sourceFileDataID:7,file:"other_7.dds"}],{7:1},prefix);}catch{failed=true;}if(!failed)throw Error("TextureSet mismatch accepted");
  const limits=waterRange({minH:10,maxH:20},[{water:[{height:-20,mask:new Uint8Array([1])},{height:200,mask:new Uint8Array([1])}]}]);
  if(limits.lo!==-20||limits.hi!==200)throw Error("water global height range");
- return "PASS: bundle TextureSet integrity, native map skeleton, flat water and attr codec, binary ADT/tex0 parsing, map dimensions, horizontal/vertical/ADT seams, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
+ return "PASS: per-type MH2O diagnostics, bundle TextureSet integrity, native map skeleton, flat water and attr codec, binary ADT/tex0 parsing, map dimensions, horizontal/vertical/ADT seams, XY orientation, texture assignment, 4-bit/RLE decoding, missing chunk rejection";
 }
 
 const fs=require("node:fs"),path=require("node:path");
