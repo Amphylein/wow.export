@@ -86,3 +86,18 @@ WorldEditor staged overlay uses that marker to disable native texture
 painting and ImGui texture-set edits. Move it out with all bound sidecars
 for a legacy A/B test. The native source candidate is in AC_work and the
 staged installer in WorldEditor-Renewal; actual Windows acceptance pending.
+
+### Recovery when installed terrain DDS differ from the bundle
+
+If the original active TextureSet still references installed DDS modified
+since export, the splat installer deliberately refuses them. Explicitly
+select the verified bundle textures for this map with:
+
+`node tools/metin2-terrain-opacity.cjs BUNDLE MAP YMIR_ROOT --use-bundle-textures`
+
+This changes only the selected map's TextureSet reference, with a Setting.txt
+backup. It creates separately named opaque DDS and a new TextureSet; existing
+DDS and model references are never overwritten. The map will display the
+bundle's RGB rather than any subsequent edits to the installed DDS. Normal
+repair remains strict; conflicting generated destination files and unexpected
+TextureSet mappings still fail. Then rerun the splat installer normally.

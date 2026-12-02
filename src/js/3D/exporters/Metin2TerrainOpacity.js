@@ -24,7 +24,7 @@ function replaceTerrainPaths(text,entries,mapping,prefix,files){
  validateBundleTextureSet(next,entries.map(e=>({...e,file:files.get(e.file)})),mapping,prefix);
  return next;
 }
-function repairInstalledTerrain({bundleRoot,mapDir,ymirRoot,log=()=>{}}){
+function repairInstalledTerrain({bundleRoot,mapDir,ymirRoot,useBundleTextures=false,log=()=>{}}){
  bundleRoot=path.resolve(bundleRoot);mapDir=path.resolve(mapDir);ymirRoot=path.resolve(ymirRoot);
  const bundle=readBundle(bundleRoot),{manifest}=bundle,prefix=manifest.texturePrefix;
  const rel=prefix.replace(/^d:\/ymir work\//i,'');
@@ -55,8 +55,15 @@ function repairInstalledTerrain({bundleRoot,mapDir,ymirRoot,log=()=>{}}){
   log('Terrain already opaque: '+currentName);return {already:true,textureCount:outputs.length};
  }
  const nextText=replaceTerrainPaths(currentText,manifest.dds,mapping,prefix,files);
- // Refuse to silently discard manually edited installed terrain textures.
- for(const item of outputs)if(hash(read(path.join(ddsDir,item.original)))!==item.sha)throw Error('Installed terrain DDS differs from bundle: '+item.original);
+ // Default: do not switch away from edited installed textures without consent.
+ // Explicit recovery uses verified bundle bytes in separately named files.
+ // Never write to the original installed DDS, even if it is shared by models.
+ for(const item of outputs){
+  const installed=read(path.join(ddsDir,item.original));
+  if(hash(installed)===item.sha)continue;
+  if(!useBundleTextures)throw Error('Installed terrain DDS differs from bundle: '+item.original+'; use --use-bundle-textures to switch this map to separate verified opaque DDS');
+  log('Keeping changed installed DDS untouched: '+item.original+'; this map will reference a separate bundle-derived DDS');
+ }
  const nextName='terrain_opaque_'+hash(nextText)+'.txt',nextSetting=setting.replace(matches[0][0],matches[0][1]+'textureset\\'+nextName+matches[0][4]);
  const created=[];
  function publish(dest,bytes){

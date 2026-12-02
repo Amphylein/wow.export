@@ -98,3 +98,26 @@ test('installed opacity repair and splat sidecars preserve native map data; refu
   assert.deepEqual(install(f.bundle,out,f.ymir,()=>{}),{installed:0,sectors:4});
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('explicit bundle recovery keeps edited installed DDS and enables splat installation',()=>{
+ const {repairInstalledTerrain}=require('../src/js/3D/exporters/Metin2TerrainOpacity');
+ const {install}=require('../tools/metin2-install-terrain-splats.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-splat-dds-recovery-'));
+ try{
+  const f=fixture(root),out=path.join(f.ymir,'map_recover');
+  runConverter(['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir,'--out',out]);
+  const file=path.join(f.ddsDir,'grass_7.dds'),changed=Buffer.from(fs.readFileSync(file));
+  changed[128]=255;changed[136]=123;fs.writeFileSync(file,changed);
+  const oldSetting=fs.readFileSync(path.join(out,'Setting.txt'));
+  const opts={bundleRoot:f.bundle,mapDir:out,ymirRoot:f.ymir};
+  assert.throws(()=>install(f.bundle,out,f.ymir,()=>{}),/differs from bundle/);
+  assert.throws(()=>repairInstalledTerrain(opts),/differs from bundle/);
+  assert.deepEqual(fs.readFileSync(path.join(out,'Setting.txt')),oldSetting);
+  const repaired=repairInstalledTerrain({...opts,useBundleTextures:true});
+  assert.deepEqual(fs.readFileSync(repaired.backup),oldSetting);
+  assert.deepEqual(fs.readFileSync(file),changed);
+  assert.deepEqual(install(f.bundle,out,f.ymir,()=>{}),{installed:4,sectors:4});
+  assert.deepEqual(fs.readFileSync(file),changed);
+  assert.deepEqual(install(f.bundle,out,f.ymir,()=>{}),{installed:0,sectors:4});
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
