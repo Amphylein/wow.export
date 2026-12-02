@@ -124,6 +124,7 @@ function parseFlatLiquids(bytes,rootChunks,allowedTypes){
  const bound=(offset,size)=>{if(offset<3072||size<0||offset+size>len)throw Error("invalid MH2O offset");return base+offset;};
  // Header slots are in row-major indexY/indexX order, not file order.
  for(const c of rootChunks){
+ if(![c.indexX,c.indexY].every(i=>Number.isInteger(i)&&i>=0&&i<16))throw Error("invalid MH2O MCNK index");
  const slot=c.indexY*16+c.indexX;
  const hp=base+slot*12,n=v.getUint32(hp+4,true);
  if(!n)continue;
@@ -133,7 +134,9 @@ function parseFlatLiquids(bytes,rootChunks,allowedTypes){
  for(let j=0;j<n;j++){
  const p=start+j*24,type=v.getUint16(p,true),lo=v.getFloat32(p+4,true),hi=v.getFloat32(p+8,true);
  types[type]=(types[type]||0)+1;
- const x=bytes[p+12],y=bytes[p+13],w=bytes[p+14],h=bytes[p+15],bm=v.getUint32(p+16,true);
+ const liquidObject=v.getUint16(p+2,true),bm=v.getUint32(p+16,true);
+ // Match ADTLoader: legacy vertex-format identifiers imply full chunk dimensions.
+ const x=liquidObject<=41?0:bytes[p+12],y=liquidObject<=41?0:bytes[p+13],w=liquidObject<=41?8:bytes[p+14],h=liquidObject<=41?8:bytes[p+15];
  if(!Number.isFinite(lo)||!Number.isFinite(hi)||hi<lo)throw Error("invalid liquid height");
  if(!allowedTypes.includes(type)||hi-lo>0.01){summary.skipped++;continue;}
  if(!w||!h||x+w>8||y+h>8){summary.skipped++;continue;}
@@ -263,9 +266,20 @@ function selftest(){
  for(let y=-1;y<=129;y++)for(let x=127;x<=129;x++)if(h(west,x,y)!==h(east,x-128,y))throw Error("ADT boundary seam");
 
  const mh=new Uint8Array(3072+24+1),mv=new DataView(mh.buffer);
- mv.setUint32(0,3072,true);mv.setUint32(4,1,true);mv.setUint16(3072,1,true);mv.setFloat32(3076,10,true);mv.setFloat32(3080,10,true);mh[3086]=2;mh[3087]=2;mv.setUint32(3088,3096,true);mh[3096]=5;
+ mv.setUint32(0,3072,true);mv.setUint32(4,1,true);mv.setUint16(3072,1,true);mv.setUint16(3074,42,true);mv.setFloat32(3076,10,true);mv.setFloat32(3080,10,true);mh[3086]=2;mh[3087]=2;mv.setUint32(3088,3096,true);mh[3096]=5;
  const summary=parseFlatLiquids(block("MH2O",mh),[{indexX:0,indexY:0,water:[]}],[1]);
  if(summary.imported!==1)throw Error("MH2O fixture");
+ const legacy=new Uint8Array(3072+24+8),legacyView=new DataView(legacy.buffer);
+ legacyView.setUint32(0,3072,true);legacyView.setUint32(4,1,true);
+ legacyView.setUint16(3072,2,true);legacyView.setUint16(3074,2,true);
+ legacyView.setUint32(3088,3096,true);legacy[3096]=1;legacy[3103]=128;
+ const lc={indexX:0,indexY:0};
+ if(parseFlatLiquids(block("MH2O",legacy),[lc],[2]).imported!==1||lc.water[0].mask.reduce((a,b)=>a+b,0)!==2||lc.water[0].mask[63]!==1)throw Error("legacy MH2O full chunk bitmap");
+ legacyView.setUint32(3088,0,true);
+ if(parseFlatLiquids(block("MH2O",legacy),[lc],[2]).imported!==1||!lc.water[0].mask.every(v=>v===1))throw Error("legacy MH2O implicit full chunk");
+ legacyView.setUint32(3088,3103,true);
+ let badLiquid=false;try{parseFlatLiquids(block("MH2O",legacy),[lc],[2]);}catch{badLiquid=true;}if(!badLiquid)throw Error("truncated legacy MH2O bitmap accepted");
+ badLiquid=false;try{parseFlatLiquids(block("MH2O",legacy),[{indexX:16,indexY:0}],[2]);}catch{badLiquid=true;}if(!badLiquid)throw Error("invalid MH2O slot accepted");
  all[0].water=[{height:10,mask:Uint8Array.from({length:64},(_,i)=>i===0?1:0)}];
  const water=nativeWater(g,0,0,1),wv=new DataView(water.data.buffer);
  if(wv.getUint16(0,true)!==5426||water.count!==1||water.cells[0]!==0||water.cells[2]!==255||wv.getInt32(7+128*128,true)!==1960)throw Error("native water fixture");
