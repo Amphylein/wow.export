@@ -72,7 +72,40 @@ function pointKey(v,i){
  if(point.some(x=>!Number.isFinite(x)))throw Error('Nonfinite collision/render coordinate');
  return point.map(Math.fround).join(',');
 }
+// Auto mode accepts one distinct moving translation amongst selected weighted
+// source bones in a clip. Equivalent child/parent motion is one candidate.
+// It never guesses between independent moving objects or chooses a rotation.
+function autoPlatform(m2,bones,clips,selected,options){
+ const requested=String(options.clipName??'').trim();
+ const candidates=requested?clips.filter(c=>c.name===requested):clips;
+ if(!candidates.length)throw Error('Platform clip not exported: '+requested);
+ const weighted=new Set();
+ for(const i of selected)for(let k=0;k<4;k++){
+  const id=m2.boneIndices?.[4*i+k];
+  if(m2.boneWeights?.[4*i+k]>0&&Number.isInteger(id)&&id>=0&&id<bones.length)weighted.add(id);
+ }
+ const reasons=[];
+ for(const clip of candidates){
+  let motions;
+  try{motions=translationChains(bones,clip);}catch(err){reasons.push(clip.name+': '+err.message);continue;}
+  const groups=[];
+  for(const id of [...weighted].sort((a,b)=>a-b)){
+   const keys=motions[id+1];
+   if(!keys||!near(keys[0].slice(1),zero)||!near(keys.at(-1).slice(1),zero)||keys.every(k=>near(k.slice(1),zero)))continue;
+   if(!groups.some(g=>sameMotion(g.keys,keys)))groups.push({id,keys});
+   if(groups.length>1)break;
+  }
+  if(groups.length!==1){reasons.push(clip.name+': '+(groups.length?'multiple independent platform motions':'no moving translation loop'));continue;}
+  try{
+   const result=planPlatform(m2,bones,clips,selected,{...options,bone:groups[0].id,clipName:clip.name});
+   result.manifest.boneSelection='automatic-unique-translation';
+   return result;
+  }catch(err){reasons.push(clip.name+': '+err.message);}
+ }
+ throw Error('Automatic platform selection failed. Select an explicit source bone and clip or use a platform-only model. '+reasons.slice(0,6).join('; '));
+}
 function planPlatform(m2,bones,clips,selected,{bone,clipName='',whole=false}){
+ if(bone===-2)return autoPlatform(m2,bones,clips,selected,{clipName,whole});
  if(!Number.isInteger(bone)||bone<0||bone>=bones.length)throw Error('Invalid original M2 platform bone index');
  const {clip,motions,target}=chooseMotion(bones,clips,bone,clipName);
  const classes=motions.map(keys=>!keys?'unknown':keys.every(k=>near(k.slice(1),zero))?'static':sameMotion(keys,target)?'platform':'unknown');
@@ -103,7 +136,7 @@ function planPlatform(m2,bones,clips,selected,{bone,clipName='',whole=false}){
  const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];
  for(const k of target)for(let i=0;i<3;i++){min[i]=Math.min(min[i],k[i+1]);max[i]=Math.max(max[i],k[i+1]);}
  return {staticIndices,platformIndices,manifest:{
-  version:1,kind:'m2-translation-platform',sourceBoneIndex:bone,boneName:'M2Bone_'+String(bone).padStart(3,'0'),
+  version:1,kind:'m2-translation-platform',boneSelection:'explicit',sourceBoneIndex:bone,boneName:'M2Bone_'+String(bone).padStart(3,'0'),
   clipName:clip.name,clipIndex:0,durationSeconds:clip.duration,loop:true,coordinateSpace:'bind-model-cm-z-up',
   assignment:whole?'explicit-whole-original-collision':'exact-original-render-coordinate-and-rigid-motion',
   originalTriangleCount:indices.length/3,staticTriangleCount:staticIndices.length/3,platformTriangleCount:platformIndices.length/3,

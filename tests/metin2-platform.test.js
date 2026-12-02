@@ -67,3 +67,17 @@ test('same translation through a parent also applies to a fully weighted child',
  for(let i=16;i<24;i++)f.m2.boneIndices[i*4]=2;
  assert.equal(plan(f).platform.manifest.platformTriangleCount,12);
 });
+
+test('auto mode identifies unique moving platform and preserves selected clip',()=>{
+ const f=makeElevatorFixture(),r=plan(f,{bone:-2});
+ assert.equal(r.platform.manifest.sourceBoneIndex,1);
+ assert.equal(r.platform.manifest.boneSelection,'automatic-unique-translation');
+ assert.equal(r.report.clips[0].name,'M2_1_0');
+ assert.equal(r.platform.manifest.platformTriangleCount,12);
+});
+test('auto mode never chooses between independently translating weighted bones',()=>{
+ const f=makeElevatorFixture();
+ f.m2.bones.push({parentBone:0,pivot:[0,0,0],translation:{interpolation:1,globalSeq:65535,timestamps:[[],[0,4000,8000]],values:[[],[[0,0,0],[100,0,0],[0,0,0]]]}});
+ for(let i=8;i<16;i++)f.m2.boneIndices[4*i]=2;
+ assert.throws(()=>plan(f,{bone:-2}),/multiple independent platform motions/);
+});

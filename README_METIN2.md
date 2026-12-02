@@ -648,3 +648,8 @@ an automatically consumed runtime asset. With the generator disabled only OBJ
 and metadata are emitted. Reset the platform bone to -1 for unrelated assets.
 WorldEditor/Jolt must create an explicit kinematic platform-only body before
 this is safe for gameplay; no server synchronization is implemented here.
+
+Platform bone `-2` automatically selects a unique moving translation among
+weighted bones in the first compatible loop, including equivalent child
+motion. It still applies the full original-collision partition checks, and
+rejects ambiguous independent moving translations. `-1` stays the default.

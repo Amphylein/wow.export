@@ -173,13 +173,13 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
  const t = profileTransform(config, obj.verts, selected);
  let rig=null;
  const platformBone=config.metin2PlatformBone??-1;
- if(!Number.isInteger(platformBone)||platformBone<-1||platformBone>254)throw Error('Platform source bone must be -1 (disabled) or 0..254');
- if(platformBone>=0&&(!config.metin2WriteRig||metadata.type!=='M2'))throw Error('Platform collision split requires standalone native M2 rig export');
+ if(!Number.isInteger(platformBone)||platformBone<-2||platformBone>254)throw Error('Platform source bone must be -2 (auto), -1 (disabled) or 0..254');
+ if(platformBone!==-1&&(!config.metin2WriteRig||metadata.type!=='M2'))throw Error('Platform collision split requires standalone native M2 rig export');
  if(config.metin2WriteRig===true&&metadata.type!=='M2')metadata={...metadata,warnings:[...(metadata.warnings||[]),'Native rig v1 supports standalone M2 only; WMO and its doodads stay static.']};
  if(config.metin2WriteRig===true&&metadata.type==='M2'){
   if(!config.metin2WriteGr2||!String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim())throw Error('Native bone animation requires the native GR2 converter');
   if((config.metin2Billboards&&obj.meshes.some(m=>m.metin2BillboardParts))||(config.metin2Particles&&metadata.sourceParticles?.records?.length))throw Error('Native rig v1 cannot yet combine bone animation with embedded billboard/particle runtime on this asset');
-  rig=require('./Metin2Rig').makeRig(obj.metin2RigSource,selected,t,platformBone>=0?{platform:{bone:platformBone,clipName:config.metin2PlatformClip,whole:config.metin2PlatformWhole===true}}:{});
+  rig=require('./Metin2Rig').makeRig(obj.metin2RigSource,selected,t,platformBone!==-1?{platform:{bone:platformBone,clipName:config.metin2PlatformClip,whole:config.metin2PlatformWhole===true}}:{});
   metadata={...metadata,rig:rig.report};
  }
  const originalMaterials=(materials||[]).slice();
