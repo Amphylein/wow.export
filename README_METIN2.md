@@ -627,3 +627,24 @@ period is <=600 seconds. The loop is preferred over non-idle ordinary clips.
 Ordinary clip replays reset the global phase. Step transitions are approximated
 by a 1 ms ramp because v1 uses one linear curve per channel. Spline interpolation
 remains unsupported; it is not guessed or flattened.
+
+## Translation-only moving platform export (experimental)
+
+Enable native M2 rig and set Platform collision source bone (zero-based original
+bone; -1 disables). Optional clip name selects a translation-only loop starting
+and ending in the bind pose. The selected clip becomes Granny clip 0, matching
+existing CArea auto-play. Exact float32 source render/collision coordinate
+matches and identical rigid translation distinguish original stationary-frame
+and platform collision triangles; ambiguous, mixed-motion or unmatched original
+triangles reject the export. For a known platform-only M2, the explicit whole
+collision checkbox allows simplified collision, but only when all original
+render vertices share the platform motion. No render triangles are substituted.
+
+Ordinary `.amphycol` contains stationary frame only. `.platform.amphycol` is a
+separate exact original moving mesh, never to be loaded as static geometry.
+`.platform.json` records model-relative bind-space translation keys, clip name,
+source bone, filenames and triangle counts. It is an integration manifest, not
+an automatically consumed runtime asset. With the generator disabled only OBJ
+and metadata are emitted. Reset the platform bone to -1 for unrelated assets.
+WorldEditor/Jolt must create an explicit kinematic platform-only body before
+this is safe for gameplay; no server synchronization is implemented here.

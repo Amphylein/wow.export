@@ -96,7 +96,7 @@ async function loadRigAnimations(m2,cancel=()=>{}){
  // Track-level count checks below still reject truncated or unloaded slots.
  m2.metin2RigFailedExternal=failed;
 }
-function makeRig(m2,indices,t){
+function makeRig(m2,indices,t,options={}){
  if(m2.skeletonFileID>0)throw Error('External SKEL hierarchy not supported by native rig exporter yet');
  if(!m2.bones?.length||m2.bones.length>MAX_BONES)throw Error('Native rig needs 1..255 original bones');
  const bones=m2.bones.map((b,i)=>{
@@ -169,6 +169,14 @@ function makeRig(m2,indices,t){
  // Prefer idle as clip zero, then retain source order.
  const rank=c=>c.name==='M2_0_0'?0:c.name==='M2_-1_0'?1:2;
  clips.sort((a,b)=>rank(a)-rank(b));
+ let platform=null;
+ if(options.platform){
+  platform=require('./Metin2Platform').planPlatform(m2,bones,clips,used,options.platform);
+  // Existing CArea plays clip zero. Keep the physics motion and visible
+  // default clip in lockstep for explicitly opted-in platform assets.
+  const at=clips.findIndex(c=>c.name===platform.manifest.clipName);
+  clips.unshift(...clips.splice(at,1));
+ }
  const lines=['M2RIG 1',bones.length+' '+weights.length+' '+clips.length];
  for(const b of bones)lines.push([b.parent,...b.pivot].join(' '));
  for(const v of weights)lines.push(v.join(' '));
@@ -176,6 +184,6 @@ function makeRig(m2,indices,t){
   lines.push(c.name+' '+c.duration);
   for(const keys of c.tracks){lines.push(String(keys.length));for(const key of keys)lines.push(key.join(' '));}
  }
- return {text:lines.join('\n')+'\n',report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,vertexCount:weights.length,animationCount:clips.length,clips:clips.map(({name,duration})=>({name,duration})),skipped,keyCount,globalSequencePolicy:'sampled within each clip; ambient M2_-1_0 uses bounded common period',stepPolicy:'one-millisecond transition approximation',collision:'static-rest-pose'}};
+ return {text:lines.join('\n')+'\n',platform,report:{version:1,boneCount:bones.length+1,sourceBoneCount:bones.length,vertexCount:weights.length,animationCount:clips.length,clips:clips.map(({name,duration})=>({name,duration})),skipped,keyCount,globalSequencePolicy:'sampled within each clip; ambient M2_-1_0 uses bounded common period',stepPolicy:'one-millisecond transition approximation',collision:platform?'explicit-static-and-kinematic-split':'static-rest-pose'}};
 }
 module.exports={makeRig,resolveSlot,loadRigAnimations};
