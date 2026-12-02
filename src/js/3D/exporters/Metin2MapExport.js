@@ -12,18 +12,36 @@ function selection(tiles){
  if((Math.max(...xs)-Math.min(...xs)+1)*(Math.max(...ys)-Math.min(...ys)+1)!==sorted.length)throw Error('Select a complete rectangular tile area');
  return sorted;
 }
-function textureSet(entries){
+// Both the target terrain patch and the imported WoW MCNK span 3200 cm.
+// Map viewer shader samples chunk_uv * (8 / 2^MTXP exponent).
+function nativeUVScale(flags=0){
+ if(!Number.isInteger(flags)||flags<0||flags>0xffffffff)throw Error('Invalid MTXP flags');
+ return 8/2**((flags&0xf0)>>4);
+}
+function textureScalePlan(counts){
+ const scales=new Map(),conflicts=[];
+ for(const [id,values] of counts){
+  const ranked=[...values].sort((a,b)=>b[1]-a[1]||a[0]-b[0]);
+  scales.set(id,ranked[0][0]);
+  if(ranked.length>1)conflicts.push({sourceFileDataID:id,chosen:ranked[0][0],observed:ranked.map(([scale,count])=>({scale,count}))});
+ }
+ return {scales,conflicts};
+}
+function textureSet(entries,scales=new Map()){
  if(!entries.length||entries.length>255)throw Error('Native TextureSet requires 1–255 textures');
  const lines=['TextureSet','','TextureCount '+entries.length,''],mapping={};
  entries.forEach((e,i)=>{
   if(!Number.isSafeInteger(e.sourceFileDataID)||e.sourceFileDataID<=0||Object.hasOwn(mapping,e.sourceFileDataID))throw Error('Invalid or duplicate texture FileDataID');
   if(typeof e.gr2Texture!=='string'||/["\r\n\0]/.test(e.gr2Texture)||!e.gr2Texture.toLowerCase().endsWith('.dds'))throw Error('Invalid game DDS path');
   const index=i+1,tag='Texture'+String(index).padStart(3,'0');mapping[e.sourceFileDataID]=index;
-  lines.push('Start '+tag,'    "'+e.gr2Texture+'"','    1.000000','    1.000000','    0.000000','    0.000000','    1','    0','    0','End '+tag,'');
+  const scale=scales.get(e.sourceFileDataID)??nativeUVScale();
+  if(!Number.isFinite(scale)||scale<=0||scale>8)throw Error('Invalid terrain UV scale');
+  const uv='    '+scale.toFixed(9);
+  lines.push('Start '+tag,'    "'+e.gr2Texture+'"',uv,uv,'    0.000000','    0.000000','    1','    0','    0','End '+tag,'');
  });
  return {mapping,text:lines.join('\r\n')+'\r\n'};
 }
-function usedTextureIDs(adt,ids){
+function usedTextureIDs(adt,ids,counts){
  if(!Array.isArray(adt.texChunks)||adt.texChunks.length!==256||!adt.diffuseTextureFileDataIDs?.length)throw Error('Modern split texture ADT with MDID is required');
  for(const chunk of adt.texChunks){
   if(!chunk?.layers?.length)throw Error('Missing terrain texture layers');
@@ -31,6 +49,11 @@ function usedTextureIDs(adt,ids){
    const id=adt.diffuseTextureFileDataIDs[layer.textureId];
    if(!Number.isSafeInteger(id)||id<=0)throw Error('Invalid terrain diffuse FileDataID');
    ids.add(id);
+   if(counts){
+    const scale=nativeUVScale(adt.texParams?.[layer.textureId]?.flags??0);
+    if(!counts.has(id))counts.set(id,new Map());
+    const values=counts.get(id);values.set(scale,(values.get(scale)||0)+1);
+   }
   }
  }
  if(ids.size>255)throw Error('Selection uses over 255 terrain textures; export a smaller region');
@@ -52,7 +75,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   cancel();const wdtData=await casc.getFileByName(base+'.wdt');
   await wdtData.writeToFile(path.join(raw,mapDir+'.wdt'));
   const wdt=new WDTLoader(wdtData);await wdt.load();
-  const ids=new Set();
+  const ids=new Set(),scaleCounts=new Map();
   for(let i=0;i<sorted.length;i++){
    cancel();const tile=sorted[i],tileName=mapDir+'_'+Math.floor(tile/64)+'_'+(tile%64),prefixPath=base+'_'+Math.floor(tile/64)+'_'+(tile%64);
    progress('Reading terrain ADTs',i+1,sorted.length);
@@ -61,7 +84,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
    const root=await casc.getFile(rootID),tex=await casc.getFile(texID);
    await root.writeToFile(path.join(raw,tileName+'.adt'));
    await tex.writeToFile(path.join(raw,tileName+'_tex0.adt'));
-   const adt=new ADTLoader(tex);adt.loadTex(wdt);usedTextureIDs(adt,ids);
+   const adt=new ADTLoader(tex);adt.loadTex(wdt);usedTextureIDs(adt,ids,scaleCounts);
   }
   const materials=[],ordered=[...ids].sort((a,b)=>a-b);
   for(let i=0;i<ordered.length;i++){
@@ -73,7 +96,8 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   }
   progress('Converting terrain DDS',0,ordered.length);
   const converted=await prepare(materials,dds,label,work,cfg,cancel);
-  const set=textureSet(converted.materials);
+  const {scales,conflicts}=textureScalePlan(scaleCounts);
+  const set=textureSet(converted.materials,scales);
   for(const name of converted.files){
    cancel();await fs.link(path.join(work,name),path.join(dds,name));
   }
@@ -83,7 +107,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   const textureSetPath='textureset\\'+label+'.txt';
   await fs.writeFile(path.join(sets,label+'.txt'),set.text,{flag:'wx'});
   await fs.writeFile(path.join(stage,'texture-map.json'),JSON.stringify(set.mapping,null,2)+'\n',{flag:'wx'});
-  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,limitations:['Native dominant texture mapping, provisional UV scale','No objects or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
+  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No objects or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
   await fs.rm(work,{recursive:true,force:true});
   cancel();await fs.rename(stage,final);
   return {directory:final,textureCount:ordered.length,textureSet:textureSetPath};
@@ -92,4 +116,4 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   await fs.rm(stage,{recursive:true,force:true});throw e;
  }
 }
-module.exports={selection,textureSet,usedTextureIDs,exportTerrainBundle};
+module.exports={selection,textureSet,usedTextureIDs,nativeUVScale,textureScalePlan,exportTerrainBundle};

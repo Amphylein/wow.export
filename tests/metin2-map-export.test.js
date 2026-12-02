@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {selection,textureSet,usedTextureIDs}=require('../src/js/3D/exporters/Metin2MapExport');
+const {selection,textureSet,usedTextureIDs,nativeUVScale,textureScalePlan}=require('../src/js/3D/exporters/Metin2MapExport');
 test('selection must be rectangular and deterministic',()=>{
  assert.deepEqual(selection([65,0,64,1,1]),[0,1,64,65]);
  assert.throws(()=>selection([0,65]),/rectangular/);
@@ -59,4 +59,24 @@ test('failed conversion leaves no partial bundle',async()=>{
   await assert.rejects(exportTerrainBundle(options),/texconv failed/);
   assert.deepEqual(await fs.readdir(root),[]);
  }finally{await fs.rm(root,{recursive:true,force:true});}
+});
+
+test('native UV frequency matches WoW preview and reports per-ID conflicts',()=>{
+ assert.equal(nativeUVScale(),8);
+ assert.equal(nativeUVScale(0x10),4);
+ assert.equal(nativeUVScale(0x30),1);
+ assert.equal(nativeUVScale(0xf0),8/32768);
+ assert.throws(()=>nativeUVScale(-1),/Invalid/);
+ const counts=new Map(),ids=new Set();
+ const adt={texChunks:Array.from({length:256},()=>({layers:[{textureId:0}]})),diffuseTextureFileDataIDs:[17],texParams:[{flags:0x10}]};
+ usedTextureIDs(adt,ids,counts);
+ usedTextureIDs({...adt,texParams:[{flags:0x30}]},ids,counts);
+ usedTextureIDs(adt,ids,counts);
+ const p=textureScalePlan(counts);
+ assert.equal(p.scales.get(17),4);
+ assert.deepEqual(p.conflicts,[{sourceFileDataID:17,chosen:4,observed:[{scale:4,count:512},{scale:1,count:256}]}]);
+ const result=textureSet([{sourceFileDataID:17,gr2Texture:'d:/ymir work/terrain/wow/grass_17.dds'}],p.scales);
+ assert.match(result.text,/4\.000000000\r?\n    4\.000000000/);
+ const tie=new Map();tie.set(17,new Map([[8,1],[4,1]]));
+ assert.equal(textureScalePlan(tie).scales.get(17),4);
 });

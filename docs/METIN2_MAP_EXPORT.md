@@ -344,3 +344,21 @@ painting and test height queries, camera and playtest. Server Z-aware
 movement, combat, spawning, persistence and navigation are separate later
 milestones. Do not start a full terrain engine replacement or continent
 streaming for this milestone. Holes remain filled in the current exporter.
+
+## M2f — source-driven terrain UV frequency
+
+New GUI terrain bundles derive native TextureSet UV scale from MTXP flags,
+matching the map viewer shader's chunk_uv * (8 / 2^exponent).
+The imported MCNK spans 3200 cm (100/3 WoW units at 96 cm/unit);
+Metin2 uses PATCH_XSIZE=16, CELLSCALE=200 and TextureSet multiplies
+UScale/VScale by 1/3200. Thus the target factor is 8/2^exponent
+(default 8 without MTXP), rather than the old constant 1.
+For the same diffuse ID with conflicting MTXP scales, choose the most
+frequent referenced chunk-layer scale, breaking ties by smaller scale;
+report the choice and counts in textureUVConflicts. A single native index
+cannot express per-chunk scale variation. textureUVScales records the
+actual chosen values. Rebuild the GUI and export a fresh bundle; existing
+DDS identities are reusable. Import to a new map directory. This does
+not fix exact blending, missing textures or shadow/environment issues.
+Four pure JS regression tests executed in an isolate; native GUI and
+WorldEditor visual validation pending.
