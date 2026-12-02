@@ -295,11 +295,65 @@ non-flat, empty, invalid dimensions and dry ADTs) passed in a JavaScript
 isolate. Native Node CLI and real Windows/CASC/Texconv/WorldEditor
 acceptance were not run in this development environment.
 
+### P0 follow-up: world scale calibration and traversability
+
+User Windows acceptance: the Teldrassil import with native objects was
+reported as matching the source map visually. One indoor screenshot showed
+a nominal step/edge reaching roughly the Metin2 character's thigh, and
+some stairs were reported impassable. This is a qualitative observation,
+not a measured rise or proof that the edge is intended as a stair.
+Verify source geometry and its collision, character dimensions and actual
+Jolt controller stair settings before changing the scale contract.
+
+The current 96 cm/WoW-unit conversion is a raster alignment choice, not
+a calibrated gameplay scale. One 533 1/3-unit ADT occupies exactly 51200 cm
+(2 x 2 fixed 25600 cm Metin2 sectors, CellScale 200); source MCNK spans
+3200 cm. Model variants, object positions, water and terrain elevation
+all use that conversion. Do not merely change the model export setting,
+HeightScale, or global Jolt step height to work around this: render and
+collision, terrain and building placement would diverge, or legitimate
+obstacles could become traversable.
+
+1. Measure the same real source building/staircase: tread depth, rise,
+   door and ceiling clearance, character/capsule dimensions and controller
+   step limits in cm. Distinguish intended stairs from decorative beams,
+   railings and deliberate blockers. Record actual playtest outcomes.
+2. Compare small isolated fixtures at 96 (baseline), 90, 85 and 80 cm per
+   source unit with identical character and controller settings. Select
+   a scale only after measured visual and movement acceptance. These are
+   candidates, not a decided new default.
+3. Design a versioned shared world-scale contract covering XY and Z,
+   terrain height sampling, sector count and padded edge policy, texture
+   UV frequency, water heights/masks, object origin/pivot/instance scale,
+   render meshes, AMPHYCOL, absolute-Z placement, map compiler and server
+   attributes. Preserve native CellScale/sector compatibility by resampling
+   on the native grid unless an explicitly coordinated runtime extension
+   is agreed. Use one uniform scale; do not silently distort terrain.
+4. Coordinate with WorldEditor/AC_work/Jolt owners. Keep ordinary step-up
+   limits conservative and separate from any validated stair/ramp traversal.
+   Test ascending/descending stairs, doors, bridges, slopes and object-
+   terrain seams, plus negative cases: fences, walls, crates, railings,
+   ledges and deliberate blockers. Do not increase global climb limits
+   merely to make oversized stairs passable.
+5. Version cache keys and manifests by world-scale contract. Existing
+   96-scale bundles/maps stay valid; retain them, avoid overwriting installed
+   assets, and reuse raw ADTs/textures where possible. Investigate reuse
+   of source geometry/native instance scaling before demanding another
+   full batch export. Do not promise conversion of baked GR2/AMPHYCOL to a
+   different scale without validated native support.
+
+Acceptance: matching terrain/object/water coordinates, shared render and
+collision scale, seam-free resampling, no clipped edge/placement, preserved
+normal movement and intentional blockers, editor save/reopen, real Jolt
+playtest and client/server compiler acceptance. Calibrate on a small
+fixture before any new large map export. No new scale is implemented here.
+
 ### Planned: export performance, persistent cache and recovery (high priority)
 
-Priority: immediately after the first native terrain/object map acceptance,
-and before Amphy Water System, caves and continent/open-world streaming.
-Correctness fixes needed for that first acceptance remain first. Do not
+Priority: after the first native terrain/object map acceptance and P0
+correctness/scale calibration, and before extended terrain blending,
+Amphy Water System, caves and continent/open-world streaming.
+Correctness fixes needed for acceptance remain first. Do not
 interrupt an active export or require repeated full exports for converter-only
 changes. This is a planned workstream, not implemented acceleration.
 
@@ -359,10 +413,59 @@ dependency, profile and tool; no partial publication or overwrite; GPU
 unsupported/failure fallback. Record measured gains, not promised speedups.
 No native acceleration or benchmark is claimed by this roadmap entry.
 
+### Planned: original terrain layer blending and editing (high priority)
+
+After P0 native-map correctness/scale calibration and the high-priority
+export performance/cache/recovery workstream, prioritize terrain visual
+fidelity before the expanded water system and caves/continent streaming.
+
+The legacy tile.raw dominant material per cell is a compatibility
+approximation, not a faithful reconstruction of WoW's layered terrain.
+Opaque diffuse terrain DDS is required for the native base surface; do
+not use diffuse alpha as whole-ground transparency. Object/material
+alpha is unaffected. Preserve original BLP material-channel information
+where available independently of native opaque diffuse textures; raw
+ADT MCLY/MCAL/MTXP and other source material data remain authoritative.
+
+1. Decode ordered source layers and full 64 x 64 MCAL masks per MCNK
+   (packed, 8-bit and RLE variants as supported). Preserve layer order,
+   FileDataID, UV scale/offset, orientation and masks across chunk/ADT/
+   sector boundaries. Support multiple materials per surface, including
+   stone with grass, dirt with moss, and soft sand transitions. Test
+   repeated diffuse IDs, boundary sampling and normalized weights.
+2. Agree a versioned optional native splat/layer representation with the
+   WorldEditor and client owners: material table, per-layer blend weights,
+   per-chunk material/UV data where needed; legacy tile.raw and TextureSet
+   remain the fallback. Do not force changes to old maps or collision
+   geometry for visual blending. Compare native multi-pass rendering,
+   shader splatting and optional GPU baking with measured visual, RAM,
+   VRAM and draw-call costs on the reference laptop.
+3. Reconstruct WoW height-aware blending only after verifying the source
+   build's material flags, height-channel/texture semantics and shader
+   math. Export height information separately from opaque diffuse DDS
+   and preserve provenance. Do not infer transparency from height values.
+   Investigate vertex tint/shading as a separate optional fidelity pass.
+4. Integrate native ImGui terrain painting: select and preview materials,
+   paint/erase layer weights, brush strength/radius/falloff, UV controls,
+   undo/redo and save/reopen. Keep legacy terrain painting supported;
+   define deterministic migration and fallback behavior.
+5. Reuse existing raw ADT bundles and verified DDS assets; no repeated
+   model export for terrain-only improvements. Version derived assets,
+   retain originals, support regenerating just the visual layer data.
+
+Acceptance: side-by-side source screenshots and native renders of mixed
+grass/rock, moss/dirt and sand/grass terrain; smooth transitions without
+see-through ground, verified orientation/UV and cross-sector seams,
+unchanged geometry/physics, legacy-map compatibility, edited layer
+save/reopen, and measured performance on MSI GP73/GTX 1060 class hardware.
+First deliver ordinary alpha-weight blending; height-aware blending is a
+subsequent validated milestone, not an exact WoW shader claim.
+
 ### Planned: Amphy Water System (after native terrain acceptance)
 
-After first native map acceptance and the high-priority export performance/
-recovery workstream; higher priority than caves or continent streaming.
+After native map correctness/scale calibration, the high-priority export
+performance/recovery workstream and terrain layer blending; higher priority
+than caves or continent streaming.
 Do not delay the first terrain/DDS/TextureSet/flat-water acceptance.
 
 1. Source material export: reuse the existing wow.export LiquidRenderer
