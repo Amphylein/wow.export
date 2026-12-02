@@ -546,7 +546,9 @@ magic; publishes GR2 and AMPHYCOL side by side under wow/map_assets,
 DDS under the bundle texture prefix, and YPRT building properties under
 Property/wow/map_assets. Content-addressed paths allow identical installed
 assets to be reused without overwriting edited files. CRCs avoid existing
-and reserved values; stop on duplicate catalogue CRCs. The map uses the
+and reserved values. Unrelated duplicate catalogue CRCs are blocked and
+reported rather than stopping the import; ambiguous generated-property reuse
+still fails. The map uses the
 absolute-z-v1 marker, negative renderer Y, and native AreaData entries.
 Rotation follows the preview basis change, rounded to integer degrees
 for the existing client parser. The report records approximation error.
@@ -588,3 +590,13 @@ mock filesystem/path/hash/Buffer adapters. It exercises optional environment,
 legacy UV repair, native object installation, repeat import, conflict rollback
 and explicit environment compatibility. Run the new test locally with
 `node --test tests/metin2-map-convert.integration.test.js` for real Node I/O.
+
+### Property catalogue compatibility
+
+Existing duplicate CRCs are never allocated to new properties. The importer
+reports their relative paths in `wow-object-import.json` under
+`duplicatePropertyCRCs`; CLI logs a warning. Reusing an ambiguous or reserved
+generated property remains a hard failure. Existing property files are not
+edited. This does not resolve ambiguity in older maps or protect against
+concurrent changes to the property catalogue. The pure CRC regression passed
+in a JavaScript isolate; real Node/Windows acceptance is pending.

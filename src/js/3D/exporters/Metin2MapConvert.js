@@ -539,7 +539,7 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  const file=path.join(stage,".revised-textureset.txt");fs.writeFileSync(file,uvRefresh.text,{flag:"wx"});
  installBundleFile(file,path.join(setsDir,revisedName),createdAssets);fs.unlinkSync(file);
  }else installBundleFile(bundle.setFile,path.join(setsDir,revisedName),createdAssets);
- if(withModels)objectImport=importNativeObjects({fs,path,hash:v=>require("node:crypto").createHash("sha256").update(v).digest("hex"),bundleRoot:bundle.root,inventory:bundle.objectInventory,metadata:bundle.manifest.modelExport,plan,ymirRoot:options["--ymir-root"],propertyRoot:options["--property-dir"],ddsDir,stage,output,texturePrefix:bundle.manifest.texturePrefix,created:createdAssets,installFile:installBundleFile,progress});
+ if(withModels)objectImport=importNativeObjects({fs,path,hash:v=>require("node:crypto").createHash("sha256").update(v).digest("hex"),bundleRoot:bundle.root,inventory:bundle.objectInventory,metadata:bundle.manifest.modelExport,plan,ymirRoot:options["--ymir-root"],propertyRoot:options["--property-dir"],ddsDir,stage,output,texturePrefix:bundle.manifest.texturePrefix,created:createdAssets,installFile:installBundleFile,progress,warn:log});
  }
  if(fs.existsSync(output))throw Error("output already exists");
  fs.renameSync(stage,output);
@@ -547,6 +547,6 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  const message="Created "+output+" ("+g.countX+"x"+g.countY+" sectors), "+g.holes+" chunks with filled holes. Rebuild derived data in WorldEditor.";
  log(message);
  if(!mapping)log("Height-only: template textures retained.");
- return {output,mapSize:[g.countX,g.countY],holesFilled:g.holes,message,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length}}:{})};
+ return {output,mapSize:[g.countX,g.countY],holesFilled:g.holes,message,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
 }
 module.exports={runConverter,selftest};

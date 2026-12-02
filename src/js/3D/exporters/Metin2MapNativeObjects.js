@@ -36,6 +36,19 @@ function allocateCRC(seed,used,hash){
  }
  throw Error('Could not allocate unused property CRC');
 }
+// Unrelated legacy duplicate CRCs must never be allocated to new assets.
+function recordPropertyCRC(catalog,crc,file){
+ const first=catalog.first.get(crc);
+ if(first!==undefined){
+  if(!catalog.duplicates.has(crc))catalog.duplicates.set(crc,[first]);
+  catalog.duplicates.get(crc).push(file);
+ }else catalog.first.set(crc,file);
+ catalog.used.add(crc);
+}
+function assertReusablePropertyCRC(crc,catalog,reserved,file){
+ if(catalog.duplicates.has(crc))throw Error('Ambiguous existing generated property CRC '+crc+': '+file);
+ if(reserved.has(crc))throw Error('Reserved existing generated property CRC '+crc+': '+file);
+}
 function areaText(rows){
  const lines=['AreaDataFile',''];
  for(const [i,p] of rows.entries()){
@@ -59,7 +72,7 @@ function buildPlacementRows(plan,assets){
  }
  return {rows,placed,skipped};
 }
-function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ymirRoot,propertyRoot,ddsDir,stage,output,texturePrefix,created,installFile,progress=()=>{}}){
+function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ymirRoot,propertyRoot,ddsDir,stage,output,texturePrefix,created,installFile,progress=()=>{},warn=()=>{}}){
  if(!metadata||metadata.path!=='objects/model-export.json')throw Error('Bundle contains no native model export');
  if(!inventory||plan.mapSize[0]*plan.mapSize[1]>64)throw Error('Native absolute-Z import supports up to 64 terrain sectors');
  const same=(a,b)=>path.resolve(a).toLowerCase()===path.resolve(b).toLowerCase();
@@ -84,7 +97,7 @@ function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ym
  const modelRoot=path.join(ymirRoot,'wow','map_assets'),propertyDest=path.join(propertyRoot,'wow','map_assets');
  for(const dest of [modelRoot,propertyDest,ddsDir])if(inside(output,dest)||inside(bundleRoot,dest)||inside(dest,bundleRoot))throw Error('Native asset directories must be separate from bundle/output map');
  plainDir(ymirRoot);plainDir(propertyRoot);
- const used=new Set(),existing=new Map();let fileCount=0;
+ const used=new Set(),existing=new Map(),catalog={used,first:new Map(),duplicates:new Map()};let fileCount=0;
  function scan(dir){
   plainDir(dir);
   for(const e of fs.readdirSync(dir,{withFileTypes:true})){
@@ -95,11 +108,13 @@ function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ym
    if(++fileCount>100000)throw Error('Too many existing properties');
    const bytes=regular(file,1024*1024),lines=bytes.toString('latin1').split(/\r?\n/);
    if(lines[0]!=='YPRT'||!/^\d+$/.test(lines[1]?.trim())||Number(lines[1])>0xffffffff)throw Error('Invalid existing property CRC: '+file);
-   const crc=Number(lines[1]);if(used.has(crc))throw Error('Duplicate existing property CRC '+crc);
-   used.add(crc);existing.set(path.resolve(file).toLowerCase(),{crc,bytes});
+   const crc=Number(lines[1]);recordPropertyCRC(catalog,crc,path.relative(propertyRoot,file));
+   existing.set(path.resolve(file).toLowerCase(),{crc,bytes});
   }
  }
  scan(propertyRoot);
+ const duplicatePropertyCRCs=[...catalog.duplicates].sort((a,b)=>a[0]-b[0]).map(([crc,files])=>({crc,files:[...files].sort()}));
+ if(duplicatePropertyCRCs.length)warn('Warning: '+duplicatePropertyCRCs.length+' duplicate CRC(s) in existing Property catalogue; all blocked from allocation/reuse. See wow-object-import.json after successful import.');
  const reserve=path.join(propertyRoot,'reserve'),reserved=new Set();
  if(fs.existsSync(reserve)){
   const st=fs.lstatSync(reserve);if(!st.isFile()||st.isSymbolicLink()||st.size>16*1024*1024)throw Error('Invalid property reserve');
@@ -154,7 +169,7 @@ function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ym
   const name='wow_'+expectedFolder+'_'+digest.slice(0,16),target=path.join(modelRoot,name),modelPath='d:/ymir work/wow/map_assets/'+name+'/'+stem+'.gr2';
   const propFile=path.join(propertyDest,name+'.prb'),old=existing.get(path.resolve(propFile).toLowerCase());
   let crc;
-  if(old){crc=old.crc;if(reserved.has(crc)||old.bytes.toString('utf8')!==propertyText(crc,name,modelPath))throw Error('Existing generated property conflict: '+propFile);}
+  if(old){crc=old.crc;assertReusablePropertyCRC(crc,catalog,reserved,propFile);if(old.bytes.toString('utf8')!==propertyText(crc,name,modelPath))throw Error('Existing generated property conflict: '+propFile);}
   else crc=allocateCRC(modelPath,used,hash);
   for(const [filename,v] of tex)copy(v.src,path.join(ddsDir,filename),v.hash);
   copy(gr2,path.join(target,stem+'.gr2'),gr2Hash);
@@ -171,8 +186,8 @@ function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ym
  fs.writeFileSync(path.join(stage,'amphy-editor-mode.txt'),'absolute-z-v1\n');
  fs.writeFileSync(path.join(stage,'collision-bindings.json'),JSON.stringify({version:1,attributePolicy:'3d-painted',assets:Object.fromEntries(Object.entries(bindings).filter(([k])=>usedCrc.has(k)))},null,2));
  fs.rmSync(propStage,{recursive:true});
- const result={version:1,experimental:true,installed,placed:placement.placed.length,skipped:placement.skipped.length+plan.unresolvedCount,placements:placement.placed,skippedPlacements:placement.skipped,unresolvedSourceCount:plan.unresolvedCount,warning:'Native placement requires visual acceptance; integer-degree rotation approximation; no-source-collision models explicitly noncolliding. No compiled Jolt/server package.'};
+ const result={version:1,experimental:true,duplicatePropertyCRCs,installed,placed:placement.placed.length,skipped:placement.skipped.length+plan.unresolvedCount,placements:placement.placed,skippedPlacements:placement.skipped,unresolvedSourceCount:plan.unresolvedCount,warning:'Native placement requires visual acceptance; integer-degree rotation approximation; no-source-collision models explicitly noncolliding. No compiled Jolt/server package.'};
  fs.writeFileSync(path.join(stage,'wow-object-import.json'),JSON.stringify(result,null,2));
  return result;
 }
-module.exports={nativeRotation,yprMatrix,propertyText,allocateCRC,areaText,buildPlacementRows,importNativeObjects};
+module.exports={nativeRotation,yprMatrix,propertyText,allocateCRC,recordPropertyCRC,assertReusablePropertyCRC,areaText,buildPlacementRows,importNativeObjects};

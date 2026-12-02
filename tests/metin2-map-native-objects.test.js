@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
-const {nativeRotation,yprMatrix,propertyText,allocateCRC,areaText,buildPlacementRows}=require('../src/js/3D/exporters/Metin2MapNativeObjects');
+const {nativeRotation,yprMatrix,propertyText,allocateCRC,recordPropertyCRC,assertReusablePropertyCRC,areaText,buildPlacementRows}=require('../src/js/3D/exporters/Metin2MapNativeObjects');
 test('upright source rotation maps to native roll; arbitrary rotations stay within quantization tolerance',()=>{
  assert.deepEqual(nativeRotation([0,90,0]).ypr,[0,0,0]);
  assert.deepEqual(nativeRotation([0,180,0]).ypr,[0,0,90]);
@@ -29,6 +29,23 @@ test('native placement uses negative Y and absolute Z; missing scale variants ar
  assert.match(areaText(out.rows.get('001000')),/ObjectCount 1/);
 });
 
+
+test('unrelated duplicate legacy CRCs are blocked from allocation and ambiguous reuse',()=>{
+ const catalog={used:new Set(),first:new Map(),duplicates:new Map()};
+ recordPropertyCRC(catalog,1740984444,'devils_dragon_island/mtthunder_thorn01.prb');
+ recordPropertyCRC(catalog,1740984444,'devils_dragon_island/thing/obj_mtthund_thorn01.prb');
+ recordPropertyCRC(catalog,1740984444,'third.prb');
+ recordPropertyCRC(catalog,9,'other.prb');
+ assert.deepEqual(catalog.duplicates.get(1740984444),['devils_dragon_island/mtthunder_thorn01.prb','devils_dragon_island/thing/obj_mtthund_thorn01.prb','third.prb']);
+ const reserved=new Set([10]);catalog.used.add(10);
+ const values=[1740984444,9,10,11];
+ const crc=allocateCRC('new',catalog.used,seed=>values[Number(seed.split('#').pop())].toString(16).padStart(8,'0'));
+ assert.equal(crc,11);
+ assert.throws(()=>assertReusablePropertyCRC(1740984444,catalog,reserved,'old.prb'),/Ambiguous/);
+ assert.throws(()=>assertReusablePropertyCRC(10,catalog,reserved,'old.prb'),/Reserved/);
+ assertReusablePropertyCRC(9,catalog,reserved,'other.prb');
+});
+
 test('native installation publishes matching model, property, collision and placements; reuses identical files and rejects conflicts',()=>{
  const {importNativeObjects}=require('../src/js/3D/exporters/Metin2MapNativeObjects');
  const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
@@ -51,6 +68,9 @@ test('native installation publishes matching model, property, collision and plac
  try{
   for(const p of [dir,ymirRoot,propertyRoot])mkdir(p);
   write(path.join(propertyRoot,'reserve'),'123\n');
+  const legacyA=path.join(propertyRoot,'legacy_a.prb'),legacyB=path.join(propertyRoot,'legacy_b.prb');
+  const legacyText='YPRT\r\n1740984444\r\npropertytype\t"Building"\r\n';
+  write(legacyA,legacyText);write(legacyB,legacyText);
   const dds=Buffer.alloc(144);dds.write('DDS ');dds.writeUInt32LE(124,4);dds.writeUInt32LE(1,12);dds.writeUInt32LE(1,16);dds.writeUInt32LE(1,28);dds.writeUInt32LE(32,76);dds.write('DXT5',84);
   const texture={file:'tree_17.dds',sha256:hash(dds),format:'BC3_UNORM',width:1,height:1,mips:1};
   asset.dds=[{file:folder+'/'+texture.file,sha256:texture.sha256}];
@@ -69,7 +89,9 @@ test('native installation publishes matching model, property, collision and plac
   const first=run('map_a');
   assert.equal(first.result.placed,1);assert.equal(first.result.skipped,0);assert.equal(first.created.length,4);
   const crc=first.result.installed[0].crc;
-  assert.notEqual(crc,123);
+  assert.notEqual(crc,123);assert.notEqual(crc,1740984444);
+  assert.deepEqual(first.result.duplicatePropertyCRCs,[{crc:1740984444,files:['legacy_a.prb','legacy_b.prb']}]);
+  assert.equal(fs.readFileSync(legacyA,'utf8'),legacyText);assert.equal(fs.readFileSync(legacyB,'utf8'),legacyText);
   assert.match(fs.readFileSync(first.result.installed[0].property,'utf8'),/^YPRT\r\n\d+\r\npropertytype/);
   assert.match(fs.readFileSync(path.join(first.stage,'001000','AreaData.txt'),'utf8'),/ObjectCount 1/);
   assert.equal(fs.readFileSync(path.join(first.stage,'amphy-editor-mode.txt'),'utf8'),'absolute-z-v1\n');
@@ -77,6 +99,8 @@ test('native installation publishes matching model, property, collision and plac
   assert.equal(bindings.assets[crc].basis,'render');
   assert.equal(fs.readFileSync(path.resolve(first.output,bindings.assets[crc].collision),'utf8'),'AMPHYCOLsynthetic collision fixture');
   const second=run('map_b');assert.equal(second.created.length,0);assert.equal(second.result.installed[0].crc,crc);
+  const ambiguous=path.join(propertyRoot,'duplicate_generated.prb');write(ambiguous,fs.readFileSync(first.result.installed[0].property));
+  assert.throws(()=>run('map_ambiguous'),/Ambiguous existing generated property CRC/);fs.unlinkSync(ambiguous);
   const dest=path.join(ddsDir,texture.file);write(dest,'user edit');
   assert.throws(()=>run('map_c'),/existing conflict/);assert.equal(fs.readFileSync(dest,'utf8'),'user edit');
   write(dest,dds);write(path.join(dir,stem+'.gr2'),'changed model');
