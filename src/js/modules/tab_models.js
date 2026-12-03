@@ -359,6 +359,15 @@ module.exports = {
 				</div>
 			</div>
 			<div class="preview-controls">
+				<select :disabled="$core.view.isBusy" @change="apply_recommended_model_profile($event)">
+					<option value="">Recommended Metin2 model settings</option>
+					<option value="static">Static model (M2 / WMO)</option>
+					<option value="wmo">WMO + selected static doodads</option>
+					<option value="fx">Animated FX / particles (experimental)</option>
+					<option value="rig">Animated M2 / skeleton (experimental)</option>
+					<option value="wmo-ambient">WMO + ambient animated doodads (experimental)</option>
+					<option value="platform">Moving M2 platform / elevator (experimental)</option>
+				</select>
 				<input v-if="$core.view.modelViewerWMOHasMinimap" type="button" value="Export WMO Minimap" :class="{ disabled: $core.view.isBusy }" @click="export_wmo_minimap"/>
 				<component :is="$components.MenuButton" :options="$core.view.menuButtonModels" :default="$core.view.config.exportModelFormat" @change="$core.view.config.exportModelFormat = $event" class="upward" :disabled="$core.view.isBusy" @click="export_model"></component>
 			</div>
@@ -554,6 +563,16 @@ module.exports = {
 			helper.finish();
 		},
 
+		apply_recommended_model_profile(event) {
+			const id=event.target.value;event.target.value='';
+			if(!id||this.$core.view.isBusy)return;
+			try{
+				const {recommendedProfile,missingRecommendedTools,recommendedProfiles}=require('../3D/exporters/Metin2Profiles'),cfg=this.$core.view.config;
+				Object.assign(cfg,recommendedProfile(cfg,id));
+				const missing=missingRecommendedTools(cfg,id,process.env);
+				this.$core.setToast(missing.length?'error':'success',missing.length?'Model profile applied. Configure: '+missing.join(', '):'Active: '+recommendedProfiles.find(p=>p.id===id).label);
+			}catch(e){this.$core.setToast('error',e.message);}
+		},
 		async export_model() {
 			const user_selection = this.$core.view.selectionModels;
 			if (user_selection.length === 0) {

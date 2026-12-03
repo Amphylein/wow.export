@@ -13,6 +13,7 @@ const WDTLoader = require('../3D/loaders/WDTLoader');
 const ADTExporter = require('../3D/exporters/ADTExporter');
 const ADTLoader = require('../3D/loaders/ADTLoader');
 const { exportTerrainBundle } = require('../3D/exporters/Metin2MapExport');
+const {recommendedProfile,missingRecommendedTools}=require('../3D/exporters/Metin2Profiles');
 const {captureTerrainMaterials}=require('../3D/exporters/Metin2TerrainMaterials');
 const {mapCreatorArgs,waterSummary,runMapWorker}=require('../3D/exporters/Metin2MapCreator');
 const {Worker}=require('node:worker_threads');
@@ -295,6 +296,7 @@ module.exports = {
 			<div class="spaced-preview-controls">
 				<input v-if="$core.view.mapViewerHasWorldModel" type="button" value="Export Global WMO" @click="export_map_wmo" :class="{ disabled: $core.view.isBusy }"/>
 				<input v-if="$core.view.mapViewerHasWorldModel" type="button" value="Export WMO Minimap" @click="export_map_wmo_minimap" :class="{ disabled: $core.view.isBusy }"/>
+				<input type="button" value="Recommended Metin2 map settings" :disabled="$core.view.isBusy" @click="apply_recommended_map_profile"/>
 				<input type="button" value="Metin2 Map Creator" :disabled="$core.view.isBusy" @click="mapCreatorOpen = !mapCreatorOpen"/>
 				<input type="button" value="Open in Map Viewer (3D)" @click="view_map" :disabled="$core.view.isBusy || !$core.view.mapViewerSelectedDir"/>
 				<component v-if="!$core.view.mapViewerIsWMOMinimap" :is="$components.MenuButton" :options="$core.view.menuButtonMapExport" :default="$core.view.config.exportMapFormat" @change="$core.view.config.exportMapFormat = $event" :disabled="$core.view.isBusy || $core.view.mapViewerSelection.length === 0" @click="export_map"></component>
@@ -728,6 +730,15 @@ module.exports = {
 			helper.finish();
 		},
 
+		apply_recommended_map_profile() {
+			if(this.$core.view.isBusy)return;
+			const cfg=this.$core.view.config,id='map-instance';
+			try {
+				Object.assign(cfg,recommendedProfile(cfg,id));
+				const missing=missingRecommendedTools(cfg,id,process.env);
+				this.$core.setToast(missing.length?'error':'success',missing.length?'Map profile applied. Configure: '+missing.join(', '):'Recommended map settings active. Native Instance Scaling selected; choose world scale in Map Creator.');
+			} catch(e){this.$core.setToast('error',e.message);}
+		},
 		async export_map() {
 			const format = this.$core.view.config.exportMapFormat;
 			if (format === 'OBJ')
@@ -821,7 +832,7 @@ module.exports = {
 				this.mapCreatorOpen=true;
 				this.mapCreatorInspection=null;
 				this.mapCreatorInspectedBundle='';
-				this.mapCreatorStatus='Bundle exported. Inspect it to create a map.';
+				this.mapCreatorStatus='Bundle exported. Inspect it to create a map.'+(result.modelExport?' Models: '+result.modelExport.converted+' converted, '+result.modelExport.failed+' failed. See objects/model-export.json.':'');
 				const stream = this.$core.openLastExportStream();
 				try { await stream?.writeLine('METIN2_TERRAIN:' + result.directory); }
 				finally { stream?.close(); }

@@ -720,3 +720,7 @@ file and native Windows acceptance are still required.
 See [Character & Equipment Pipeline](docs/CHARACTER_EQUIPMENT_ROADMAP.md)
 for the planned weapon, armor, creature, pet, mount, retargeting and native
 preview milestones. This is future scope, not an enabled export feature.
+
+### Built-in recommended Metin2 export settings
+
+Choose the appropriate preset in Settings or use the quick selectors in Maps and Models. Static and map profiles keep material FX definitions but leave experimental animated UV/color, billboards and particles off; the separate FX profile enables them. Bone rig and platform profiles are intentionally separate, and platform auto detection fails on ambiguity. The presets set 96 cm/source unit as a starting point, not a measured character calibration. You can adjust standalone model scale after applying a preset. Never mix a moving collision export with static map collision. The presets retain configured tools and folders; they do not install or rebuild the native Granny converter or collision generator. Use fresh output directories for repeated exports. See docs/METIN2_MAP_EXPORT.md for map constraints.

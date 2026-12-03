@@ -127,7 +127,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,...(inventory?{objectInventory:{path:'objects/inventory.json',assetCount:inventory.assets.length,placementCount:inventory.placements.length,unresolved:inventory.unresolved.length,conflicts:inventory.conflicts.length}}:{}),...(modelExport?{modelExport:{path:'objects/model-export.json',converted:modelExport.converted,failed:modelExport.failed,...(modelExport.objectScaling?{objectScaling:modelExport.objectScaling}:{})}}:{}),limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No native object placement or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
   await fs.rm(work,{recursive:true,force:true});
   cancel();await fs.rename(stage,final);
-  return {directory:final,textureCount:ordered.length,textureSet:textureSetPath};
+  return {directory:final,textureCount:ordered.length,textureSet:textureSetPath,...(modelExport?{modelExport:{converted:modelExport.converted,failed:modelExport.failed}}:{})};
  }catch(e){
   for(const file of created.reverse())await fs.unlink(file).catch(()=>{});
   await fs.rm(stage,{recursive:true,force:true});throw e;

@@ -2,6 +2,7 @@ const generics = require('../generics');
 const constants = require('../constants');
 const tactKeys = require('../casc/tact-keys');
 const tab_characters = require('./tab_characters');
+const {recommendedProfiles,recommendedProfile,missingRecommendedTools}=require('../3D/exporters/Metin2Profiles');
 
 let default_config = null;
 
@@ -167,6 +168,14 @@ module.exports = {
 				<h1>Metin2 Static Asset Export (experimental)</h1>
 				<p>On modern M2/WMO OBJ export, create additional .metin2.obj and original collision files in centimetres, Z-up. WMO doodads are optional; liquids are excluded. Split WMO groups and posed/equipped M2 models are not supported. Existing Metin2 outputs are never overwritten.</p>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2StaticExport"/><span>Enable Metin2 profile</span></label>
+				<h2>Recommended Metin2 export settings</h2>
+				<select v-model="metin2RecommendedSelection" :disabled="$core.view.isBusy">
+					<option value="">Select recommended profile</option>
+					<option v-for="p in metin2RecommendedProfiles" :key="p.id" :value="p.id">{{p.label}}</option>
+				</select>
+				<p v-if="metin2RecommendedSelection">{{metin2RecommendedProfiles.find(p=>p.id===metin2RecommendedSelection)?.description}}</p>
+				<button @click="metin2_apply_recommended" :disabled="!metin2RecommendedSelection || $core.view.isBusy">Apply recommended settings</button>
+				<p>Local tool paths, export folder and saved profiles are retained. Apply/Save settings as usual. Existing files are protected; use a fresh destination for repeated model exports.</p>
 				<p>Named export profiles</p>
 				<select v-model="$core.view.configEdit.metin2SelectedProfile"><option value="">Select profile</option><option v-for="p in $core.view.configEdit.metin2Profiles" :key="p.name" :value="p.name">{{ p.name }}</option></select>
 				<button @click="metin2_load_profile" :disabled="!$core.view.configEdit.metin2SelectedProfile">Load</button>
@@ -426,7 +435,8 @@ module.exports = {
 
 	data() {
 		return {
-			default_config: null
+			default_config: null,
+			metin2RecommendedSelection:'',metin2RecommendedProfiles:recommendedProfiles
 		};
 	},
 
@@ -458,6 +468,14 @@ module.exports = {
 	},
 
 	methods: {
+		metin2_apply_recommended() {
+			try {
+				const cfg=this.$core.view.configEdit,id=this.metin2RecommendedSelection;
+				Object.assign(cfg,recommendedProfile(cfg,id));
+				const missing=missingRecommendedTools(cfg,id,process.env);
+				this.$core.setToast(missing.length?'error':'success',missing.length?'Profile applied. Configure: '+missing.join(', '):'Recommended settings applied. Save settings to activate.');
+			} catch(e) { this.$core.setToast('error',e.message); }
+		},
 		metin2_save_profile() {
 			try {
 				const cfg=this.$core.view.configEdit;
