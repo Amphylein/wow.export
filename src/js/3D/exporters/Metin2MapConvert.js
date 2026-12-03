@@ -337,6 +337,30 @@ function selftest(){
  const all=[];
  for(let y=0;y<16;y++)for(let x=0;x<16;x++){const h=[];for(let r=0;r<17;r++)for(let j=0;j<(r%2?8:9);j++)h.push(x*8+j+(r%2?.5:0)+2*(y*8+r/2));all.push({x:-x*100/3,y:-y*100/3,h,holesLow:0,flags:0,layers:[{id:7},{id:8,alpha:new Uint8Array(4096).fill(x>=8?255:0)}]});}
  const g=makeGrid(all);if(g.countX!==2||g.countY!==2)throw Error("map dimensions");
+ // Exercise the non-aligned sampling paths and retain exact legacy seams.
+ for(const cm of [80,85,90,96,100]){
+  const scaled=makeGrid(all,cm),extent=16*100*cm/3;
+  if(scaled.countX!==Math.ceil(extent/25600)||scaled.extentCm[0]!==extent)throw Error("scaled map dimensions");
+  const a=nativeHeight(scaled,0,0,1),b=nativeHeight(scaled,1,0,1),d=nativeHeight(scaled,0,1,1);
+  const height=(data,x,y)=>new DataView(data.buffer).getUint16(((y+1)*131+x+1)*2,true);
+  for(let j=-1;j<=129;j++)for(let k=127;k<=129;k++){
+   if(height(a,k,j)!==height(b,k-128,j)||height(a,j,k)!==height(d,j,k-128))throw Error("scaled height seam "+cm);
+  }
+  const ta=nativeTiles(scaled,0,0,{"7":1,"8":2}),tb=nativeTiles(scaled,1,0,{"7":1,"8":2}),td=nativeTiles(scaled,0,1,{"7":1,"8":2});
+  for(let j=0;j<258;j++){
+   if(ta[j*258+256]!==tb[j*258]||ta[j*258+257]!==tb[j*258+1]||ta[256*258+j]!==td[j]||ta[257*258+j]!==td[258+j])throw Error("scaled texture seam "+cm);
+  }
+  const first=all[0];first.water=[{height:20,mask:new Uint8Array(64).fill(1)}];
+  const w=nativeWater(scaled,0,0,1),wv=new DataView(w.data.buffer);
+  if(w.cells[0]!==0||wv.getInt32(7+128*128,true)!==20*cm+1000)throw Error("scaled water height");
+  delete first.water;
+  const edge=all.at(-1);edge.water=[{height:20,mask:new Uint8Array(64).fill(1)}];
+  const last=nativeWater(scaled,scaled.countX-1,scaled.countY-1,1);
+  if(cm!==96&&last.cells[16383]!==255)throw Error("water in padding");
+  delete edge.water;
+  const attrs=paddingAttributes(blankSector("000000")["attr.atr"],scaled,scaled.countX-1,scaled.countY-1);
+  if((attrs[6+65535]&1)!==(cm===96?0:1))throw Error("scaled padding attrs");
+ }
  const scale=1, a=new DataView(nativeHeight(g,0,0,scale).buffer),b=new DataView(nativeHeight(g,1,0,scale).buffer);
  const h=(v,x,y)=>v.getUint16(((y+1)*131+x+1)*2,true);
  for(let y=-1;y<=129;y++)for(let x=127;x<=129;x++)if(h(a,x,y)!==h(b,x-128,y))throw Error("sector seam");

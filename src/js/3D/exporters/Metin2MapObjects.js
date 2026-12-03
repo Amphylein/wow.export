@@ -52,7 +52,7 @@ function buildObjectInventory(parts){
 // local terrain axes. Do not treat this as the native AreaData convention.
 function planObjectPositions(inventory,{sourceOrigin,verticalOrigin,mapSize,cmPerWowUnit=96,zOffsetCm=1000,sourceExtentCm=null}){
  if(inventory?.version!==1||!Array.isArray(inventory.placements)||!Array.isArray(inventory.unresolved)||!Array.isArray(inventory.conflicts))throw Error('Invalid source object inventory');
- if(!Array.isArray(sourceOrigin)||sourceOrigin.length!==2||!sourceOrigin.every(Number.isFinite)||!Number.isFinite(verticalOrigin)||!Array.isArray(mapSize)||mapSize.length!==2||!mapSize.every(n=>Number.isInteger(n)&&n>=1&&n<=256)||!Number.isInteger(cmPerWowUnit)||cmPerWowUnit<60||cmPerWowUnit>110||zOffsetCm!==1000)throw Error('Invalid terrain origin for object plan');
+ if(!Array.isArray(sourceOrigin)||sourceOrigin.length!==2||!sourceOrigin.every(Number.isFinite)||!Number.isFinite(verticalOrigin)||!Array.isArray(mapSize)||mapSize.length!==2||!mapSize.every(n=>Number.isInteger(n)&&n>=1&&n<=256)||!Number.isInteger(cmPerWowUnit)||cmPerWowUnit<60||cmPerWowUnit>110||zOffsetCm!==1000||(cmPerWowUnit!==96&&sourceExtentCm===null))throw Error('Invalid terrain origin for object plan');
  const base=51200/3,sectorCm=25600,extent=sourceExtentCm??mapSize.map(n=>n*sectorCm);
  if(!Array.isArray(extent)||extent.length!==2||!extent.every((v,i)=>Number.isFinite(v)&&v>0&&v<=mapSize[i]*sectorCm))throw Error('Invalid source extent');
  const conflicted=new Set(inventory.conflicts.map(c=>c.key)),seen=new Set(),positions=[],outside=[],blocked=[];

@@ -45,3 +45,14 @@ test('position plan uses water-adjusted vertical origin and blocks conflicting i
  assert.equal(plan.blocked[0].mapLocalCm[2],3880);
  assert.throws(()=>planObjectPositions(inv,{...meta,cmPerWowUnit:100}),/Invalid terrain origin/);
 });
+
+test('scaled position plans require actual source extent, never use padding for placements',()=>{
+ const base=51200/3,origin=[base-1000,base-2000];
+ const part=sourcePlacements({models:[{...m2,position:[1100,25,2100]},{...m2,uniqueId:2,position:[1550,25,2100]}]},listfile,'a');
+ const inv=buildObjectInventory([part]);
+ for(const cm of [80,85,90,96,100]){
+  const extent=16*100*cm/3,mapSize=[Math.ceil(extent/25600),Math.ceil(extent/25600)];
+  const p=planObjectPositions(inv,{sourceOrigin:origin,verticalOrigin:20,mapSize,cmPerWowUnit:cm,sourceExtentCm:[extent,extent]});
+  assert.deepEqual(p.positions[0].mapLocalCm,[100*cm,100*cm,1000+5*cm]);assert.equal(p.outside.length,1);
+ }
+});
