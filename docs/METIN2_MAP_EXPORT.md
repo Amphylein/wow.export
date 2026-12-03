@@ -348,6 +348,66 @@ normal movement and intentional blockers, editor save/reopen, real Jolt
 playtest and client/server compiler acceptance. Calibrate on a small
 fixture before any new large map export. No new scale is implemented here.
 
+### P0: native object instance scaling (highest priority; cross-repository gate)
+
+Independent from world-scale calibration. Keep the 96 cm/WoW-unit
+baseline until its separate gameplay calibration is accepted. Do not change
+the existing character capsule, stair rules or existing baked GR2 variants.
+
+First shared collision foundation is published on
+[AC_work feature/native-object-scaling](https://github.com/Amphylein/AC_work/tree/feature/native-object-scaling)
+(commit 2fb82e306badcedb6ccf5680151c4cee2e20013f).
+Native compiler staging candidate is on
+[WorldEditor-Renewal feature/native-object-scaling](https://github.com/Amphylein/WorldEditor-Renewal/tree/feature/native-object-scaling)
+(commit 7e6da02cea8e82b3c6f3ae05f56a78021a353e6c).
+These are experimental foundations, not accepted end-to-end scaling.
+
+1. Shared positive uniform binary32 instance scale 0.01..100, default 1.
+   No negative, zero, mirrored or nonuniform scale in v1. AMPHYCOL 1.0
+   output remains byte-identical for unit-only scenes; scaled scenes
+   require explicit 1.1 support. One transform: scale shape-local
+   vertices/dimensions and offsets about the asset pivot, then rotate,
+   translate and apply map origin. Convert render basis to map basis
+   before world placement. No double-scaling.
+2. Versioned visual instance storage, distinct from portal IDs, stable
+   instance identity, consistent load/save/clone/delete/undo/redo. Old
+   maps and previously baked variants remain unit scale. Explicit map
+   admission/version check prevents mismatched client/server collision.
+3. Shared building/GR2 render world transform (D3DX row-vector S*R*T),
+   correct bounding sphere/AABB, culling, picking, shadows, attribute
+   collision and asset preview. Separate type-specific adapters for
+   SpeedTree, WMO-derived buildings, effects/dungeon blocks only after
+   validating them. No silent acceptance of unsupported types.
+4. WorldEditor numeric uniform scale, reset to 1, scale gizmo, optional
+   random placement range, live collision refresh with transaction
+   rollback on failure, save/reload and Undo/Redo. Versioned live
+   instance index and transform bridge. Shared physics applies identical
+   scale to shape offsets and geometry. Later reuse Jolt shapes via
+   validated scaled instances, rather than recooking each mesh.
+5. Native map compiler consumes the same stored scale, validates input
+   asset sidecars are unit-scale, produces byte-identical client/server
+   collision output and verifies actual Jolt activation. Update package
+   admission, overlays, cell bounds and runtime/protocol checks together.
+   Normal JS compiler remains legacy until the visual path is ready.
+6. Only after native acceptance, exporter groups by source model and
+   dependency/profile identity rather than raw instance scale. Export
+   one canonical GR2/AMPHYCOL/property per compatible asset and write
+   original WoW placement scale (raw/1024, validated source semantics).
+   Retain explicit legacy baked mode and optional migration; never
+   silently rescale already-baked variants. Benchmark actual gains.
+7. Acceptance: same 0.5/1/1.5 instances of one asset, nonzero local
+   offsets, rotations/pivots, terrain contact, ray picking, primitive and
+   mesh collisions, stair/bridge/wall traversal, correct bounds/culling,
+   live edits and reload, client/server scene hash and actual movement
+   parity. Reject invalid scales, stale hashes and unsupported versions.
+   Verify Windows editor/client and server build, legacy maps and
+   unchanged physics behavior. Nonuniform XYZ scaling is a later gate.
+
+Current status: shared collision format, static collision transform and
+bounds source candidate and versioned native compiler staging implemented.
+Standalone C++ transform helper test passed; full codec, Jolt, native
+compiler, visual storage and end-to-end acceptance remain open.
+
 ### Planned: export performance, persistent cache and recovery (high priority)
 
 Priority: after the first native terrain/object map acceptance and P0
@@ -399,7 +459,7 @@ thermals and sustained throughput, not maximum CPU/GPU utilization.
    legacy DDS compatibility; do not switch to BC7 merely for Texconv GPU
    support. Consider GPU terrain blending/baking only against a verified
    rendering contract. Keep Granny and exact collision validation intact.
-6. Later coordinated native instance scaling: use one GR2/collision asset
+6. P0 coordinated native instance scaling (see separate workstream above): use one GR2/collision asset
    for multiple instance sizes only after WorldEditor, client, Jolt and
    compiler contracts agree on scale and transforms. Until then retain
    exact baked scale variants; do not quantize scale silently.
