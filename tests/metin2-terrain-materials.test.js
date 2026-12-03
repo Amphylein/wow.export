@@ -48,3 +48,15 @@ test('WDT verification accepts unrelated changes but rejects relevant flags and 
  assert.throws(()=>verifyWdt(old.subarray(0,11),fingerprint),/WDT is invalid/);
  assert.throws(()=>verifyWdt(Buffer.concat([old,old]),fingerprint),/WDT is invalid/);
 });
+
+test('lazy BLTE bytes are fully decoded before accessing raw or calculating a hash',()=>{
+ const {decodedCascBytes}=require('../src/js/3D/exporters/Metin2TerrainMaterials');
+ const expected=Buffer.from('decoded WDT payload');
+ // BLTEReader.raw can expose the initial zeroed allocation, whose size
+ // may differ from the final decoded file for headerless compressed blocks.
+ const reader={raw:Buffer.alloc(7),calls:0,processAllBlocks(){this.calls++;this.raw=expected;}};
+ assert.deepEqual(decodedCascBytes(reader),expected);assert.equal(reader.calls,1);
+ assert.equal(decodedCascBytes({raw:expected}),expected);
+ assert.throws(()=>decodedCascBytes({raw:Buffer.alloc(1),processAllBlocks(){throw Error('BLTE integrity error');}}),/integrity error/);
+ assert.throws(()=>decodedCascBytes({raw:new Uint8Array(2)}),/decoded Buffer/);
+});

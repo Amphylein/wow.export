@@ -130,15 +130,17 @@ test('terrain material capture verifies CASC source identity and keeps original 
   manifest.mapDir='kalimdor';manifest.tiles=[0];fs.writeFileSync(manifestPath,JSON.stringify(manifest));
   const raw=name=>fs.readFileSync(path.join(f.bundle,'raw',name));
   const wdt=raw('kalimdor.wdt'),adt=raw('kalimdor_0_0.adt'),tex=raw('kalimdor_0_0_tex0.adt');
-  class WDTLoader{constructor(){this.entries=[{rootADT:100,tex0ADT:101}];}async load(){}}
-  class BLPFile{constructor(){this.width=1;this.height=1;this.encoding=3;this.alphaDepth=8;this.alphaEncoding=0;this.mapCount=1;}toUInt8Array(){return Uint8Array.from([11,22,33,44]);}}
-  const casc={getFileByName:async()=>({raw:wdt}),getFile:async id=>({raw:({100:adt,101:tex,7:Buffer.from('synthetic BLP')})[id]})};
+  const sourceBLP=Buffer.from('synthetic BLP');
+  const lazy=bytes=>({raw:Buffer.alloc(7),decoded:false,processAllBlocks(){this.raw=Buffer.from(bytes);this.decoded=true;}});
+  class WDTLoader{constructor(data){assert.equal(data.decoded,true);this.entries=[{rootADT:100,tex0ADT:101}];}async load(){}}
+  class BLPFile{constructor(data){assert.equal(data.decoded,true);assert.deepEqual(data.raw,sourceBLP);this.width=1;this.height=1;this.encoding=3;this.alphaDepth=8;this.alphaEncoding=0;this.mapCount=1;}toUInt8Array(){return Uint8Array.from([11,22,33,44]);}}
+  const casc={getFileByName:async()=>lazy(wdt),getFile:async id=>lazy(({100:adt,101:tex,7:sourceBLP})[id])};
   const args={bundleRoot:f.bundle,casc,listfile:{},WDTLoader,BLPFile};
   await assert.rejects(()=>captureTerrainMaterials({...args,casc:{...casc,getFileByName:async()=>({raw:Buffer.from('changed')})}}),/WDT is invalid/);
   const wrongFlags=Buffer.alloc(4);wrongFlags.writeUInt32LE(4);
   await assert.rejects(()=>captureTerrainMaterials({...args,casc:{...casc,getFileByName:async()=>({raw:chunk('MPHD',wrongFlags)})}}),/terrain flags differ/);
   const changedWdt=Buffer.concat([wdt,chunk('UNKN',Buffer.from('other terrain metadata'))]);
-  const changedCasc={...casc,getFileByName:async()=>({raw:changedWdt})};
+  const changedCasc={...casc,getFileByName:async()=>lazy(changedWdt)};
   await assert.rejects(()=>captureTerrainMaterials({...args,casc:{...changedCasc,getFile:async id=>id===101?{raw:Buffer.from('changed ADT')}:casc.getFile(id)}}),/ADT differs from bundle/);
   assert.equal(fs.existsSync(f.bundle+'_materials_v1'),false);
   const messages=[];
@@ -148,6 +150,8 @@ test('terrain material capture verifies CASC source identity and keeps original 
   assert.ok(messages.some(s=>s.includes('accepted changed WDT')));
   assert.equal(r.directory,f.bundle+'_materials_v1');assert.equal(r.blendMode,'height-weighted');assert.equal(r.textureCount,1);
   const loaded=loadTerrainMaterials(f.bundle,r.directory);
+  assert.deepEqual(fs.readFileSync(path.join(r.directory,'7.blp')),sourceBLP);
+  assert.equal(loaded.materialManifest.textures[0].sourceSha256,hash(sourceBLP));
   assert.deepEqual(loaded.materialManifest.cascVerification,r.verification);
   assert.deepEqual([...loaded.textures.get(7).data],[11,22,33,44]);
   assert.deepEqual(fs.readFileSync(path.join(f.bundle,'raw','kalimdor_0_0.adt')),adt);

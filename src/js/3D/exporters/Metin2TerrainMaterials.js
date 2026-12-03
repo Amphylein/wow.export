@@ -3,6 +3,18 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {readBundle,chunks,parseRoot,parseTextures,makeGrid}=require('./Metin2MapConvert');
 const {alphaDiagnostics}=require('./Metin2TerrainMaterialMath');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+// CASC getFile returns a lazy BLTEReader. Its inherited raw getter does
+// not decode blocks. Unlike writeToFile or checked reads, raw alone can
+// expose zero-filled or partially decoded allocation (and a provisional
+// length for headerless compressed BLTE). Finish decoding before hashing,
+// copying or parsing the buffer, including BLP source snapshots.
+function decodedCascBytes(file){
+ if(!file)throw Error('Missing CASC file');
+ if(typeof file.processAllBlocks==='function')file.processAllBlocks();
+ const bytes=file.raw;
+ if(!Buffer.isBuffer(bytes))throw Error('CASC file did not return decoded Buffer bytes');
+ return bytes;
+}
 function sourceTerrain(root){
  root=path.resolve(root);
  const {manifest}=readBundle(root),raw=path.join(root,'raw');
@@ -78,7 +90,7 @@ function verifyWdt(bytes,fingerprint){
 async function verifyTerrainSource({fingerprint,manifest,casc,listfile,WDTLoader,cancel=()=>{},progress=()=>{},log=()=>{}}){
  cancel();
  const wdtData=await casc.getFileByName('world/maps/'+manifest.mapDir+'/'+manifest.wdt);
- const verification=verifyWdt(wdtData.raw,fingerprint);
+ const verification=verifyWdt(decodedCascBytes(wdtData),fingerprint);
  const wdt=new WDTLoader(wdtData);await wdt.load();
  if(!verification.wdtExact)log('Terrain material capture: WDT hash changed; relevant flags match. Checking selected ADTs. Original '+verification.originalWdtSha256+', current '+verification.currentWdtSha256);
  let verified=0;
@@ -88,7 +100,7 @@ async function verifyTerrainSource({fingerprint,manifest,casc,listfile,WDTLoader
   for(const [name,id,expected] of [[s.root,entry?.rootADT,s.rootSha256],[s.tex,entry?.tex0ADT,s.texSha256]]){
    cancel();
    const resolved=id||listfile.getByFilename(base+name);if(!resolved)throw Error('Missing source ADT '+name);
-   const file=await casc.getFile(resolved),actual=hash(file.raw);
+   const file=await casc.getFile(resolved),actual=hash(decodedCascBytes(file));
    if(actual!==expected)throw Error('Current CASC ADT differs from bundle: '+name+' (FileDataID '+resolved+', original SHA256 '+expected+', current '+actual+'); choose original WoW build');
    verified++;
   }
@@ -105,7 +117,7 @@ async function captureTerrainMaterials({bundleRoot,casc,listfile,WDTLoader,BLPFi
  try{
   for(let i=0;i<source.ids.length;i++){
    cancel();const {id,roles}=source.ids[i];progress('Capturing original terrain material',i+1,source.ids.length);
-   const data=await casc.getFile(id),raw=Buffer.from(data.raw),blp=new BLPFile(data);
+   const data=await casc.getFile(id),raw=Buffer.from(decodedCascBytes(data)),blp=new BLPFile(data);
    if(!Number.isInteger(blp.width)||!Number.isInteger(blp.height)||blp.width<1||blp.height<1||blp.width>8192||blp.height>8192)throw Error('Invalid BLP dimensions '+id);
    const pixels=decodedPixels(blp),rgba=rgbaFile(blp.width,blp.height,pixels);
    const sourceFile=id+'.blp',rgbaName=id+'.rgba';
@@ -135,4 +147,4 @@ function loadTerrainMaterials(bundleRoot,materialDir){
  }
  return {...source,textures,materialManifest:manifest};
 }
-module.exports={sourceTerrain,rgbaFile,readRGBA,decodedPixels,verifyWdt,verifyTerrainSource,captureTerrainMaterials,loadTerrainMaterials};
+module.exports={sourceTerrain,rgbaFile,readRGBA,decodedPixels,decodedCascBytes,verifyWdt,verifyTerrainSource,captureTerrainMaterials,loadTerrainMaterials};

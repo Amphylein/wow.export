@@ -143,3 +143,15 @@ manifest records both hashes, flags, exact-match status and verified ADT
 count. Existing material manifests remain readable. Original BLP hashes
 are not available in old bundles, so this cannot prove texture-build identity.
 No installed DDS, map or model is modified by this capture.
+
+### Lazy CASC decoding fix
+
+CASC local/remote getFile returns a BLTEReader, whose inherited `raw`
+getter exposes the underlying buffer without forcing decompression.
+Material capture now calls `processAllBlocks()` before reading/hashing
+WDT, selected ADTs or copying original BLP bytes. BLTE integrity errors
+still propagate. The existing strict chunk parser and selected ADT hash
+checks remain unchanged. This corrects false WDT hash mismatches and
+truncated chunk headers from reading undecoded buffers; no source files
+are altered. Regression fixtures emulate the lazy buffer with a different
+initial allocation length and verify the saved BLP bytes/hash.
