@@ -59,3 +59,23 @@ test('native instance jobs deduplicate scale variants and keep canonical 96 cm e
  assert.equal(modelJobs({...inventory,placements:[{...asset,scaleRaw:1}]},'instance').length,0);
  assert.throws(()=>modelJobs(inventory,'unknown'),/Unknown/);
 });
+
+test('native mode reduces 1900 baked variants to 98 canonical conversion jobs',()=>{
+ const assets=Array.from({length:98},(_,i)=>({type:'M2',fileDataID:i+1}));
+ const placements=Array.from({length:1900},(_,i)=>({...assets[i%98],scaleRaw:512+Math.floor(i/98)}));
+ const inventory={version:1,assets,placements};
+ assert.equal(modelJobs(inventory).length,1900);
+ assert.equal(modelJobs(inventory,'instance').length,98);
+});
+test('native mode exports one canonical asset and writes a v2 manifest',async()=>{
+ const dirs=new Set(),data=new Map(),calls=[];
+ const io={mkdir:async p=>{if(dirs.has(p))throw Error('exists');dirs.add(p);},readFile:async p=>{if(!data.has(p))throw Error('missing');return data.get(p);},lstat:async p=>({isFile:()=>data.has(p),size:1}),rm:async p=>{dirs.delete(p);for(const k of data.keys())if(k.startsWith(p+'/'))data.delete(k);}};
+ const inventory={version:1,assets:[item],placements:[512,1024,1536].map(scaleRaw=>({...item,scaleRaw}))};
+ const result=await exportMapModels(inventory,{io,join:(...a)=>a.join('/'),root:'models',objectScaling:'instance',hash:v=>'digest:'+v,convert:async(j,out)=>{
+  calls.push([j.key,j.scale]);const stem=out.replace(/\.obj$/,'.metin2');
+  data.set(stem+'.gr2','gr2');data.set(stem+'.amphycol','collision');data.set(stem+'.collision.json',JSON.stringify(report(j)));
+ }});
+ assert.deepEqual(calls,[['M2:17',96]]);
+ assert.equal(result.version,2);assert.equal(result.objectScaling,'instance');assert.equal(result.converted,1);assert.equal(result.failed,0);
+ assert.equal(result.assets[0].scaleRaw,1024);assert.equal(result.assets[0].amphycolSha256,'digest:collision');
+});
