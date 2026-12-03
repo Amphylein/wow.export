@@ -1,7 +1,7 @@
 name: Metin2 asset export checks
 on:
   push:
-    branches: [feature/amphycol-export]
+    branches: [feature/amphycol-export, develop]
   workflow_dispatch:
 permissions:
   contents: read

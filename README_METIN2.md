@@ -593,3 +593,130 @@ separate even when their pixels match, so editing one source does not modify
 another. If local and mirrored copies differ for the same source, export stops
 without overwriting; use a fresh export folder or reconcile the copies first.
 Existing hash-named DDS and old GR2 references are never renamed or deleted.
+
+## Native rig export v1 (experimental)
+
+Standalone M2 export can opt into native Granny bone/vertex-weight and clip
+export. Uses the exact compacted OBJ vertex order and source parent hierarchy,
+with an identity root and stable bone names. Inline linear translation, rotation
+and scale tracks are converted to profile coordinates; constant tracks also
+supported. Spline tracks, external SKEL
+and skinned billboard hierarchies are explicitly rejected or listed as skipped.
+Do not enable billboard/particle export together with rig v1. WMO remains static.
+Collision remains the original static rest-pose collision; do not use it as
+moving collision. Native rig playback in world instances requires follow-up
+integration. The temporary rig interchange is not a game dependency.
+
+External ANIM loading now reuses the bounded source-slot resolver and existing
+M2 loader, verifies original offset counts, and supports aliases with matching
+durations. Invalid aliases and missing or incomplete external tracks are reported.
+Rotation intervals include extra samples at 33 ms to approximate source SLERP.
+Native SDK integration fixture exercises mixed weights and two clips.
+
+Native rig assets are marked via Granny ExporterInfo (`Metin2 native M2 rig`,
+major revision 1). AC_work exposes clip selection, local-clock seeking and
+copy-out pose/composite matrices; see docs/NATIVE_M2_ANIMATION_INTERFACE.md
+in AC_work. Existing CArea motion-0 playback is reused. Source collision is
+still static, and no server or physics behavior is changed. Native readback
+checks actual SDK samples at time zero and clip midpoint.
+
+Global M2 tracks now read inline regardless of clip external flags; external
+ANIM patching skips global tracks. Each native clip samples the source global
+periods, and a separate `M2_-1_0` ambient loop is produced when their combined
+period is <=600 seconds. The loop is preferred over non-idle ordinary clips.
+Ordinary clip replays reset the global phase. Step transitions are approximated
+by a 1 ms ramp because v1 uses one linear curve per channel. Spline interpolation
+remains unsupported; it is not guessed or flattened.
+
+## Translation-only moving platform export (experimental)
+
+Enable native M2 rig and set Platform collision source bone (zero-based original
+bone; -1 disables). Optional clip name selects a translation-only loop starting
+and ending in the bind pose. The selected clip becomes Granny clip 0, matching
+existing CArea auto-play. Exact float32 source render/collision coordinate
+matches and identical rigid translation distinguish original stationary-frame
+and platform collision triangles; ambiguous, mixed-motion or unmatched original
+triangles reject the export. For a known platform-only M2, the explicit whole
+collision checkbox allows simplified collision, but only when all original
+render vertices share the platform motion. No render triangles are substituted.
+
+Ordinary `.amphycol` contains stationary frame only. `.platform.amphycol` is a
+separate exact original moving mesh, never to be loaded as static geometry.
+`.platform.json` records model-relative bind-space translation keys, clip name,
+source bone, filenames and triangle counts. It is an integration manifest, not
+an automatically consumed runtime asset. With the generator disabled only OBJ
+and metadata are emitted. Reset the platform bone to -1 for unrelated assets.
+WorldEditor/Jolt must create an explicit kinematic platform-only body before
+this is safe for gameplay; no server synchronization is implemented here.
+
+Platform bone `-2` automatically selects a unique moving translation among
+weighted bones in the first compatible loop, including equivalent child
+motion. It still applies the full original-collision partition checks, and
+rejects ambiguous independent moving translations. `-1` stays the default.
+
+Platform exports now use internal M2RIG 2 and embed a versioned Granny model
+ExtendedData variant (M2Platform* fields) containing original bone, clip 0,
+triangle counts, collision-file flags, duration and translation keys. The
+native reader verifies the variant and actual sampled composite matrices
+against the key data, including maximum displacement. Ordinary rigs still
+use M2RIG 1. Platform JSON remains a diagnostic/integration manifest; the
+runtime can obtain the same metadata directly from the GR2 once the consumer
+is integrated. Collision file flags: bit 0 stationary, bit 1 moving.
+
+
+### Reproducible elevator acceptance test
+
+Build the local licensed Granny SDK converter as described above, then
+set M2_GR2_CONVERTER and the optional M2_AMPHYCOL_GENERATOR to absolute
+local executable paths. Run:
+
+    node --test tests/metin2-rig.test.js tests/metin2-platform.test.js tests/metin2-gr2.integration.test.js tests/metin2-platform.integration.test.js
+    node tools/metin2-elevator-fixture.js <fresh output directory>
+
+The fixture is an original synthetic platform and stationary frame, with
+no dependencies on a WoW installation. It moves 400 cm over an 8-second
+loop: wait 1 second, travel 3, wait 1, return 3. Use --texture with an
+existing absolute game DDS for a textured fixture, or
+--no-collision-generator for a visual-only diagnostic.
+Native tests skip when the relevant local executable is unavailable.
+Expected native result: two clips, three bones including synthetic root,
+36 render triangles, 24 stationary collision triangles, 12 moving
+collision triangles, platformReadback=pass. The native converter must
+verify the embedded translation metadata against sampled Granny matrices.
+A successful fixture export does not prove in-game character transport;
+that requires Jolt integration and a playtest.
+
+## Animated WMO doodads v1 (opt-in)
+
+Enable Bake selected WMO M2 doodads and Experimental: animate collision-free WMO
+ doodads with the native converter. Each eligible instance receives independent
+bones and its original placement rotation, scale and pivot. Stationary geometry
+is bound to the identity root. A combined native ambient clip M2_-1_0 repeats
+seamless source idle/global loops at a common period (up to 600 seconds, 255
+source bones and two million keys). Existing CArea motion-0 playback is reused.
+Doodads with original collision, external SKEL, unsupported tracks, or ambiguous
+loop/budget cases remain static with explicit source.wmoRig.skipped diagnostics.
+No moving collision is created or removed. If no eligible instances remain, the
+asset uses the unchanged static pipeline. M2RIG 3 preserves root-only geometry as rigid meshes, so the existing static
+billboard and particle paths remain available in the same WMO. Emitter-bearing
+and billboard-weighted instances stay static until bone-bound FX are supported.
+Rebuild the native converter; standalone M2 and elevator protocols 1/2 retain
+their previous weighted-mesh policy. Static collision is unchanged.
+
+## Direct external SKEL support
+
+The native rig source resolver loads a standalone external SKEL hierarchy using
+its own sequence table, global sequences and external ANIM offsets. Original M2
+geometry, weights, material data and collision arrays are unchanged. Both
+standalone native M2 and animated WMO doodads use this resolver. Source skeleton
+FileDataID is reported. Inherited SKEL (SKPD parent reference) is deliberately
+rejected, rather than combining incompatible hierarchies or source slot indices.
+Global sequence tracks are not re-converted while external SKEL ANIMs are patched.
+No external SKEL file is needed in the resulting native GR2 runtime. Source game
+file and native Windows acceptance are still required.
+
+## Future character and equipment roadmap
+
+See [Character & Equipment Pipeline](docs/CHARACTER_EQUIPMENT_ROADMAP.md)
+for the planned weapon, armor, creature, pet, mount, retargeting and native
+preview milestones. This is future scope, not an enabled export feature.

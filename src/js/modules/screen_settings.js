@@ -205,6 +205,15 @@ module.exports = {
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2AnimateColor"/><span>Experimental: animate WoW color, opacity and texture weight</span></label>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2Billboards"/><span>Experimental: render rigid WoW spherical billboards</span></label>
 				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2Particles"/><span>Experimental: embedded WoW plane particles</span></label>
+				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2WriteRig"/><span>Experimental: native M2 bones and animation clips (standalone M2)</span></label>
+				<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2AnimateWmoDoodads"/><span>Experimental: animate collision-free WMO doodads (native GR2)</span></label>
+				<div v-if="$core.view.configEdit.metin2WriteRig">
+					<label>Platform collision source bone (-2 auto, -1 disabled, 0-based manual)</label>
+					<input type="number" min="-2" max="254" step="1" v-model.number="$core.view.configEdit.metin2PlatformBone"/>
+					<input type="text" v-model="$core.view.configEdit.metin2PlatformClip" placeholder="Platform clip (blank = first compatible loop)"/>
+					<label class="ui-checkbox"><input type="checkbox" v-model="$core.view.configEdit.metin2PlatformWhole"/><span>Explicitly assign entire original collision to platform-only M2</span></label>
+					<small>Translation-only platform; separate kinematic collision requires engine integration. Reset bone to -1 for other assets.</small>
+				</div>
 				<p>Native GR2 converter: absolute path to m2-gr2-converter.exe. Environment fallback: M2_GR2_CONVERTER. No Python or BlenderGranny needed when configured.</p>
 				<input type="text" v-model="$core.view.configEdit.metin2Gr2ConverterPath" placeholder="Absolute m2-gr2-converter.exe path"/>
 				<p>Experimental raw fallback only (leave unused for SDK exports):</p>

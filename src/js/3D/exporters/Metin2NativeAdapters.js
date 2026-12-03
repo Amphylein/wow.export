@@ -63,7 +63,7 @@ async function prepareTextures(materials,directory,stem,temporary,config,cancel)
  }
  return {materials:out,files,details,roots,entries:[...claimed.values()].map(({name,entry})=>({name,entry}))};
 }
-async function writeGr2(input,output,report,materials,temporary,config,cancel,particles=[],meshMaterials=[]){
+async function writeGr2(input,output,report,materials,temporary,config,cancel,particles=[],meshMaterials=[],rig=null){
  const native=String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim();
  if(native){
   if(materials.some(m=>!m.gr2Texture?.toLowerCase().endsWith('.dds'))&&!config.metin2AllowNonDDS)
@@ -78,10 +78,15 @@ async function writeGr2(input,output,report,materials,temporary,config,cancel,pa
   }
   await fsp.writeFile(table,materials.map(m=>[m.name,m.gr2Texture,m.textureSize?.[0]||0,m.textureSize?.[1]||0,m.fxMode??-1,m.fxFlags??0,m.fxUV??'',...(m.name===particleCarrier?[m.fxColor??'',m.fxBillboard??'',payload]:m.fxBillboard?[m.fxColor??'',m.fxBillboard]:m.fxColor?[m.fxColor]:[])].map(field).join('\t')).join('\n'),'utf8');
   cancel();
-  await runTool(native,[input,table,output,report],600000);
+  const args=[input,table,output,report];
+  if(rig){const rigFile=path.join(temporary,'gr2-rig.txt');await fsp.writeFile(rigFile,rig.text,'utf8');args.push(rigFile);}
+  await runTool(native,args,600000);
   const result=JSON.parse(await fsp.readFile(report,'utf8'));
   if(result.backend!=='granny-sdk'||result.nativeDecoder!=='native-read-pass'||result.nativeModel!=='pass'||result.staticStructure!=='pass'||result.roundtripGeometry!=='pass'||result.modelCount!==1||result.skeletonCount!==1||result.sourceTriangles!==result.outputTriangles||!Number.isSafeInteger(result.outputTriangles)||result.outputTriangles<=0)
    throw new Error('Native Granny SDK readback failed');
+  if(rig?.platform&&(result.platformReadback!=='pass'||result.platformBoneIndex!==rig.platform.manifest.sourceBoneIndex||result.platformCollisionFlags!==rig.platform.manifest.collisionFlags||result.platformStaticTriangles!==rig.platform.manifest.staticTriangleCount||result.platformMovingTriangles!==rig.platform.manifest.platformTriangleCount))throw Error('Native platform metadata/pose readback mismatch; rebuild converter');
+  if(rig?.report.wmoAmbient&&(result.rigProtocol!==3||!Number.isInteger(result.rigidMeshCount)||result.rigidMeshCount<0||result.rigidMeshCount+result.weightedMeshCount!==result.meshCount))throw Error('Mixed rigid/skinned WMO requires rebuilt native converter');
+  if(rig&&(result.animationReadback!=='pass'||result.boneCount!==rig.report.boneCount||result.animationCount!==rig.report.animationCount||!result.weightedMeshCount))throw Error('Native rig readback mismatch; rebuild converter');
   if(materials.some(m=>m.fxColor)&&!(result.animatedColorMeshCount>0))throw new Error('Native converter did not preserve animated color; rebuild it');
   if(materials.some(m=>m.fxBillboard)&&!(result.billboardMeshCount>0))throw new Error('Native converter did not preserve billboards; rebuild it');
   if(particles.length&&result.particlePayloadCount!==1)throw Error('Native converter did not preserve particle payload; rebuild it');

@@ -73,7 +73,10 @@ struct Mesh {
     std::string name,material;
     std::vector<granny_pnt332_vertex> vertices;
     std::vector<granny_uint16> indices;
-    std::map<Key,granny_uint16> lookup;
+    std::map<std::pair<Key,size_t>,granny_uint16> lookup;
+    std::vector<size_t> sourcePositions;
+    std::vector<granny_pwnt3432_vertex> weighted;
+    std::vector<granny_bone_binding> rigBindings;
     granny_vertex_data vd{};
     granny_tri_topology topology{};
     granny_tri_material_group group{};
@@ -132,7 +135,8 @@ static Materials readMaterials(const fs::path& p) {
     }
     return result;
 }
-static std::vector<std::unique_ptr<Mesh>> readObj(const fs::path& p) {
+#include "Gr2Rig.h"
+static std::vector<std::unique_ptr<Mesh>> readObj(const fs::path& p,const Rig* rig) {
     auto f=input(p); std::vector<V3> positions,normals; std::vector<V2> uv;
     std::vector<std::unique_ptr<Mesh>> meshes;
     std::map<std::pair<std::string,std::string>,Mesh*> current;
@@ -163,20 +167,23 @@ static std::vector<std::unique_ptr<Mesh>> readObj(const fs::path& p) {
                 auto t=item.t==SIZE_MAX?V2{0,0}:V2{uv[item.t][0],1.0f-uv[item.t][1]};
                 require(std::isfinite(t[1]),"invalid UV");
                 Key k{p[0],p[1],p[2],n[0],n[1],n[2],t[0],t[1]};
-                auto [it,inserted]=m->lookup.emplace(k,static_cast<granny_uint16>(m->vertices.size()));
-                if(inserted){granny_pnt332_vertex v{};std::copy(p.begin(),p.end(),v.Position);std::copy(n.begin(),n.end(),v.Normal);std::copy(t.begin(),t.end(),v.UV);m->vertices.push_back(v);}
+                auto [it,inserted]=m->lookup.emplace(std::make_pair(k,rig?item.p:0),static_cast<granny_uint16>(m->vertices.size()));
+                if(inserted){granny_pnt332_vertex v{};std::copy(p.begin(),p.end(),v.Position);std::copy(n.begin(),n.end(),v.Normal);std::copy(t.begin(),t.end(),v.UV);m->vertices.push_back(v);m->sourcePositions.push_back(item.p);}
                 m->indices.push_back(it->second);
             }
         }
     }
+    if(rig)require(positions.size()==rig->weights.size(),"rig/OBJ compact vertex count mismatch");
     require(!meshes.empty(),"no render triangles");
     return meshes;
 }
-static long long build(const fs::path& obj,const fs::path& table,const fs::path& out,const fs::path& report) {
+static long long build(const fs::path& obj,const fs::path& table,const fs::path& out,const fs::path& report,const fs::path& rigFile={}) {
     require(!fs::exists(out)&&!fs::exists(report),"refusing to overwrite GR2 or report");
     require(GrannyVersionsMatch,"SDK/DLL version mismatch");
     require(GrannyGetTotalObjectSize(GrannyPNT332VertexType)==sizeof(granny_pnt332_vertex),"SDK vertex layout mismatch");
-    auto meshes=readObj(obj);auto materials=readMaterials(table);
+    std::unique_ptr<Rig> rig;if(!rigFile.empty())rig=std::make_unique<Rig>(rigFile);
+    if(rig)require(GrannyGetTotalObjectSize(GrannyPWNT3432VertexType)==sizeof(granny_pwnt3432_vertex),"SDK weighted vertex layout mismatch");
+    auto meshes=readObj(obj,rig.get());auto materials=readMaterials(table);
     std::vector<granny_texture*> texRefs;std::vector<granny_material*> matRefs;
     std::vector<granny_mesh*> meshRefs;std::vector<granny_vertex_data*> vdRefs;
     std::vector<granny_tri_topology*> topoRefs;std::vector<granny_model_mesh_binding> bindings;
@@ -218,7 +225,9 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     GrannyMakeIdentity(&root.LocalTransform);
     for(int i=0;i<4;i++)root.InverseWorld4x4[i][i]=1;
     granny_skeleton skeleton{};skeleton.Name=RootName;skeleton.BoneCount=1;skeleton.Bones=&root;skeleton.LODType=GrannyNoSkeletonLOD;
+    if(rig){skeleton.BoneCount=count(rig->bones.size());skeleton.Bones=rig->bones.data();}
     long long triangles=0;
+    size_t weightedMeshCount=0;
     for(auto& ptr:meshes){
         auto& m=*ptr;
         m.vd.VertexType=GrannyPNT332VertexType;m.vd.VertexCount=count(m.vertices.size());
@@ -233,16 +242,43 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
         m.mesh.Name=m.name.c_str();m.mesh.PrimaryVertexData=&m.vd;m.mesh.PrimaryTopology=&m.topology;
         m.mesh.MaterialBindingCount=1;m.mesh.MaterialBindings=&m.materialBinding;
         m.mesh.BoneBindingCount=1;m.mesh.BoneBindings=&m.boneBinding;
+        // Protocol 3 explicitly allows a mixture of rigid identity-root
+        // geometry and original weighted meshes. Keep the elevator and
+        // standalone M2 protocols byte-for-byte on the old policy.
+        const bool weighted=rig&&(rig->protocol!=3||std::any_of(m.sourcePositions.begin(),m.sourcePositions.end(),[&](size_t i){
+            const auto& w=rig->weights.at(i);
+            for(unsigned k=0;k<4;++k)if(w.weights[k]&&w.indices[k])return true;
+            return false;
+        }));
+        if(weighted){
+            ++weightedMeshCount;
+            require(materials.at(m.material).billboardFrame.empty(),"weighted mesh cannot use rigid billboard frame");
+            m.weighted.resize(m.vertices.size());m.rigBindings.resize(rig->bones.size());
+            for(size_t j=0;j<m.vertices.size();++j){
+                const auto& v=m.vertices[j];auto& dest=m.weighted[j];const auto& w=rig->weights.at(m.sourcePositions[j]);
+                std::copy_n(v.Position,3,dest.Position);std::copy_n(v.Normal,3,dest.Normal);std::copy_n(v.UV,2,dest.UV);
+                std::copy(w.weights.begin(),w.weights.end(),dest.BoneWeights);std::copy(w.indices.begin(),w.indices.end(),dest.BoneIndices);
+            }
+            for(size_t j=0;j<m.rigBindings.size();++j){
+                auto& b=m.rigBindings[j];b.BoneName=rig->names[j].c_str();
+                // Conservative rest bounds in each bone's local coordinates.
+                for(int k=0;k<3;++k){b.OBBMin[k]=m.boneBinding.OBBMin[k]-rig->pivots[j][k];b.OBBMax[k]=m.boneBinding.OBBMax[k]-rig->pivots[j][k];}
+            }
+            m.vd.VertexType=GrannyPWNT3432VertexType;m.vd.Vertices=reinterpret_cast<granny_uint8*>(m.weighted.data());
+            m.mesh.BoneBindingCount=count(m.rigBindings.size());m.mesh.BoneBindings=m.rigBindings.data();
+            require(!GrannyMeshIsRigid(&m.mesh),"SDK treated weighted rig mesh as rigid");
+        }else require(GrannyMeshIsRigid(&m.mesh),"SDK treated root-only mesh as weighted");
         meshRefs.push_back(&m.mesh);vdRefs.push_back(&m.vd);topoRefs.push_back(&m.topology);
         bindings.push_back({&m.mesh});triangles+=m.group.TriCount;
     }
     auto name=obj.stem().u8string(); std::string modelName(name.begin(),name.end());
     granny_model model{};model.Name=modelName.c_str();model.Skeleton=&skeleton;GrannyMakeIdentity(&model.InitialPlacement);
     model.MeshBindingCount=count(bindings.size());model.MeshBindings=ptrOrNull(bindings);
+    if(rig){rig->buildAnimations(modelName);if(rig->platform.version){model.ExtendedData.Type=RigPlatformType;model.ExtendedData.Object=&rig->platform;}}
     granny_skeleton* skeletonRef=&skeleton;granny_model* modelRef=&model;
     granny_art_tool_info art{};art.FromArtToolName="wow.export Metin2";art.ArtToolPointerSize=64;art.UnitsPerMeter=100;
     art.RightVector[0]=1;art.UpVector[2]=1;art.BackVector[1]=-1;
-    granny_exporter_info exporter{};char exporterName[]="Metin2 native GR2";exporter.ExporterName=exporterName;exporter.ExporterMajorRevision=1;
+    granny_exporter_info exporter{};char staticExporterName[]="Metin2 native GR2",rigExporterName[]="Metin2 native M2 rig";exporter.ExporterName=rig?rigExporterName:staticExporterName;exporter.ExporterMajorRevision=1;
     granny_file_info info{};info.ArtToolInfo=&art;info.ExporterInfo=&exporter;info.FromFileName=modelName.c_str();
     info.TextureCount=count(texRefs.size());info.Textures=ptrOrNull(texRefs);
     info.MaterialCount=count(matRefs.size());info.Materials=ptrOrNull(matRefs);
@@ -250,11 +286,12 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     info.VertexDataCount=count(vdRefs.size());info.VertexDatas=ptrOrNull(vdRefs);
     info.TriTopologyCount=count(topoRefs.size());info.TriTopologies=ptrOrNull(topoRefs);
     info.MeshCount=count(meshRefs.size());info.Meshes=ptrOrNull(meshRefs);info.ModelCount=1;info.Models=&modelRef;
+    if(rig){info.AnimationCount=count(rig->animations.size());info.Animations=rig->animations.data();info.TrackGroupCount=count(rig->groups.size());info.TrackGroups=rig->groups.data();}
     auto* writer=GrannyBeginFileDataTreeWriting(GrannyFileInfoType,&info,GrannyStandardMainSection,GrannyStandardMainSection);
     require(writer!=nullptr,"GrannyBeginFileDataTreeWriting failed");
     for(auto& m:meshes){
-        GrannySetFileSectionForObject(writer,m->vertices.data(),GrannyStandardRigidVertexSection);
-        GrannySetFileSectionForObject(writer,m->indices.data(),GrannyStandardRigidIndexSection);
+        if(!m->weighted.empty()){GrannySetFileSectionForObject(writer,m->weighted.data(),GrannyStandardDeformableVertexSection);GrannySetFileSectionForObject(writer,m->indices.data(),GrannyStandardDeformableIndexSection);}
+        else{GrannySetFileSectionForObject(writer,m->vertices.data(),GrannyStandardRigidVertexSection);GrannySetFileSectionForObject(writer,m->indices.data(),GrannyStandardRigidIndexSection);}
     }
     const auto output=out.string();
     const bool written=GrannyWriteDataTreeToFile(writer,GrannyCurrentGRNStandardTag,GrannyGRNFileMV_32Bit_LittleEndian,output.c_str(),GrannyStandardSectionCount);
@@ -265,13 +302,13 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
     require(bool(file),"native readback rejected GR2");
     auto* got=GrannyGetFileInfo(file.get());
     require(got&&got->ModelCount==1&&got->SkeletonCount==1&&got->MeshCount==info.MeshCount&&got->MaterialCount==info.MaterialCount&&got->TextureCount==info.TextureCount&&got->VertexDataCount==info.VertexDataCount&&got->TriTopologyCount==info.TriTopologyCount,"native root arrays mismatch");
-    require(got->Models&&got->Models[0]&&got->Models[0]->Skeleton&&got->Models[0]->Skeleton->BoneCount==1&&got->Models[0]->MeshBindingCount==info.MeshCount,"native model binding mismatch");
+    require(got->Models&&got->Models[0]&&got->Models[0]->Skeleton&&got->Models[0]->Skeleton->BoneCount==skeleton.BoneCount&&got->Models[0]->MeshBindingCount==info.MeshCount,"native model binding mismatch");
     require(got->Models[0]->MeshBindings&&got->Meshes,"native mesh arrays missing");
     long long readTriangles=0;
     size_t fxMeshCount=0,animatedUvMeshCount=0,animatedColorMeshCount=0,billboardMeshCount=0;std::map<std::string,bool> particleCarriers;
     for(size_t i=0;i<meshes.size();i++){
         auto* m=got->Meshes[i];auto& src=*meshes[i];
-        require(m&&got->Models[0]->MeshBindings[i].Mesh==m&&m->PrimaryVertexData&&m->PrimaryTopology&&m->BoneBindingCount==1&&m->BoneBindings&&m->BoneBindings[0].BoneName&&std::string(m->BoneBindings[0].BoneName)==RootName,"native mesh binding mismatch");
+        require(m&&got->Models[0]->MeshBindings[i].Mesh==m&&m->PrimaryVertexData&&m->PrimaryTopology&&m->BoneBindingCount==src.mesh.BoneBindingCount&&m->BoneBindings&&m->BoneBindings[0].BoneName&&std::string(m->BoneBindings[0].BoneName)==RootName,"native mesh binding mismatch");
         require(m->MaterialBindingCount==1&&m->MaterialBindings&&m->MaterialBindings[0].Material,"native material missing");
         auto* mat=m->MaterialBindings[0].Material;
         require(mat->Name&&src.material==mat->Name,"native material name mismatch");
@@ -301,24 +338,32 @@ static long long build(const fs::path& obj,const fs::path& table,const fs::path&
             for(int k=0;k<3;k++)require(v[j].Position[k]==src.vertices[j].Position[k]&&v[j].Normal[k]==src.vertices[j].Normal[k],"native vertex roundtrip mismatch");
             for(int k=0;k<2;k++)require(v[j].UV[k]==src.vertices[j].UV[k],"native UV roundtrip mismatch");
         }
+        if(!src.weighted.empty()){
+            require(!GrannyMeshIsRigid(m),"native weighted mesh became rigid");
+            std::vector<granny_pwnt3432_vertex> w(src.weighted.size());GrannyCopyMeshVertices(m,GrannyPWNT3432VertexType,w.data());
+            for(size_t j=0;j<w.size();++j)for(unsigned k=0;k<4;++k)require(w[j].BoneWeights[k]==src.weighted[j].BoneWeights[k]&&w[j].BoneIndices[k]==src.weighted[j].BoneIndices[k],"native skin weight mismatch");
+            for(size_t j=0;j<src.rigBindings.size();++j)require(m->BoneBindings[j].BoneName&&rig->names[j]==m->BoneBindings[j].BoneName,"native skin binding mismatch");
+        }else require(GrannyMeshIsRigid(m),"native rigid mesh became weighted");
         readTriangles+=ix.size()/3;
     }
     require(triangles==readTriangles,"native triangle count mismatch");
     std::unique_ptr<granny_model_instance,decltype(&GrannyFreeModelInstance)> instance(GrannyInstantiateModel(got->Models[0]),GrannyFreeModelInstance);
     require(bool(instance),"native model instantiation failed");
+    if(rig){rig->verify(got,instance.get());rig->verifyPlatform(got,instance.get());}
     std::ofstream json(report,std::ios::binary);require(bool(json),"cannot write report");
-    json<<"{\"format\":\"static-sdk-gr2\",\"backend\":\"granny-sdk\",\"roundtripGeometry\":\"pass\",\"staticStructure\":\"pass\",\"nativeDecoder\":\"native-read-pass\",\"nativeModel\":\"pass\",\"clientCompatibility\":\"not-tested\",\"sourceTriangles\":"<<triangles<<",\"outputTriangles\":"<<readTriangles<<",\"modelCount\":1,\"skeletonCount\":1,\"meshCount\":"<<meshes.size()<<",\"materialCount\":"<<matRefs.size()<<",\"textureCount\":"<<texRefs.size()<<",\"fxMeshCount\":"<<fxMeshCount<<",\"animatedUvMeshCount\":"<<animatedUvMeshCount<<",\"animatedColorMeshCount\":"<<animatedColorMeshCount<<",\"billboardMeshCount\":"<<billboardMeshCount<<",\"particlePayloadCount\":"<<particleCarriers.size()<<"}\n";
+    json<<"{\"format\":\""<<(rig?"rigged-sdk-gr2":"static-sdk-gr2")<<"\",\"backend\":\"granny-sdk\",\"roundtripGeometry\":\"pass\",\"staticStructure\":\"pass\",\"nativeDecoder\":\"native-read-pass\",\"nativeModel\":\"pass\",\"clientCompatibility\":\"not-tested\",\"sourceTriangles\":"<<triangles<<",\"outputTriangles\":"<<readTriangles<<",\"modelCount\":1,\"skeletonCount\":1,\"meshCount\":"<<meshes.size()<<",\"materialCount\":"<<matRefs.size()<<",\"textureCount\":"<<texRefs.size()<<",\"fxMeshCount\":"<<fxMeshCount<<",\"animatedUvMeshCount\":"<<animatedUvMeshCount<<",\"animatedColorMeshCount\":"<<animatedColorMeshCount<<",\"billboardMeshCount\":"<<billboardMeshCount<<",\"particlePayloadCount\":"<<particleCarriers.size()<<",\"boneCount\":"<<skeleton.BoneCount<<",\"animationCount\":"<<info.AnimationCount<<",\"weightedMeshCount\":"<<weightedMeshCount<<",\"rigidMeshCount\":"<<meshes.size()-weightedMeshCount<<",\"rigProtocol\":"<<(rig?rig->protocol:0)<<",\"animationReadback\":\""<<(rig?"pass":"not-requested")<<"\",\"platformReadback\":\""<<(rig&&rig->platform.version?"pass":"not-requested")<<"\",\"platformBoneIndex\":"<<(rig?rig->platform.sourceBone:-1)<<",\"platformCollisionFlags\":"<<(rig?rig->platform.collisionFlags:0)<<",\"platformStaticTriangles\":"<<(rig?rig->platform.staticTriangles:0)<<",\"platformMovingTriangles\":"<<(rig?rig->platform.movingTriangles:0)<<"}\n";
     json.flush();require(bool(json),"cannot finish report");
     return triangles;
 }
 int wmain(int argc,wchar_t** argv){
     try{
-        require(argc==5,"usage: m2-gr2-converter input.obj materials.tsv output.gr2 report.json");
+        require(argc==5||argc==6,"usage: m2-gr2-converter input.obj materials.tsv output.gr2 report.json [rig.txt]");
         // Granny's narrow filename API receives only an ASCII name; the parent
         // directory is selected using the wide Windows filesystem API.
         auto obj=fs::absolute(argv[1]),table=fs::absolute(argv[2]),out=fs::absolute(argv[3]),report=fs::absolute(argv[4]);
+        const auto rigFile=argc==6?fs::absolute(argv[5]):fs::path{};
         fs::current_path(out.parent_path());
-        auto n=build(obj,table,out.filename(),report);
+        auto n=build(obj,table,out.filename(),report,rigFile);
         std::cout<<"Native GR2 verified: "<<n<<" triangles\n";return 0;
     }catch(const std::exception& e){std::cerr<<"GR2 converter: "<<e.what()<<"\n";return 1;}
 }

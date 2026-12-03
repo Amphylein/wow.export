@@ -216,13 +216,13 @@ class M2Loader {
 			return;
 
 		for (const bone of this.bones) {
-			M2Generics.patch_track_animation(bone.translation, animIndex, animBuffer, 'float3');
-			M2Generics.patch_track_animation(bone.rotation, animIndex, animBuffer, 'compquat');
-			M2Generics.patch_track_animation(bone.scale, animIndex, animBuffer, 'float3');
+			const patchedTranslation=M2Generics.patch_track_animation(bone.translation, animIndex, animBuffer, 'float3');
+			const patchedRotation=M2Generics.patch_track_animation(bone.rotation, animIndex, animBuffer, 'compquat');
+			const patchedScale=M2Generics.patch_track_animation(bone.scale, animIndex, animBuffer, 'float3');
 
 			// apply coordinate system conversion to patched data
 			const translations = bone.translation.values[animIndex];
-			if (translations) {
+			if (patchedTranslation && translations) {
 				for (let j = 0; j < translations.length; j++) {
 					const dx = translations[j][0];
 					const dy = translations[j][1];
@@ -235,7 +235,7 @@ class M2Loader {
 			}
 
 			const rotations = bone.rotation.values[animIndex];
-			if (rotations) {
+			if (patchedRotation && rotations) {
 				for (let j = 0; j < rotations.length; j++) {
 					const dx = rotations[j][0];
 					const dy = rotations[j][1];
@@ -250,7 +250,7 @@ class M2Loader {
 			}
 
 			const scale = bone.scale.values[animIndex];
-			if (scale) {
+			if (patchedScale && scale) {
 				for (let j = 0; j < scale.length; j++) {
 					const dx = scale[j][0];
 					const dy = scale[j][1];

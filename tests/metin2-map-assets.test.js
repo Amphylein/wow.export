@@ -10,6 +10,8 @@ test('map profile enforces matching unit scale and no external side effects',()=
  assert.throws(()=>assetExportProfile({...profile,metin2Scale:100}),/scale 96/);
  assert.throws(()=>assetExportProfile({...profile,metin2MirrorDDS:true}),/mirror/);
  assert.throws(()=>assetExportProfile({...profile,metin2IncludeDoodads:true}),/doodad/);
+ for(const opt of [{metin2WriteRig:true},{metin2AnimateWmoDoodads:true},{metin2PlatformBone:0},{metin2PlatformBone:-2}])assert.throws(()=>assetExportProfile({...profile,...opt}),/static map export/);
+ assetExportProfile({...profile,metin2WriteRig:false,metin2AnimateWmoDoodads:false,metin2PlatformBone:-1});
 });
 test('deduplicate model assets by type and ID, sanitize source basename',()=>{
  const jobs=modelJobs(inv);assert.equal(jobs.length,2);

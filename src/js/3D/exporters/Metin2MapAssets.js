@@ -6,6 +6,7 @@ function assetExportProfile(config,env={}){
  if(!String(config.metin2Gr2ConverterPath||env.M2_GR2_CONVERTER||'').trim()||!String(config.metin2GeneratorPath||env.M2_AMPHYCOL_GENERATOR||'').trim()||!String(config.metin2TexconvPath||env.M2_TEXCONV||'').trim())fail('configure native GR2, collision generator and texconv paths');
  if(Number(config.metin2Scale)!==96||(config.metin2Pivot||'original')!=='original'||['X','Y','Z'].some(a=>Number(config['metin2Rotation'+a]??0)!==0))fail('set scale 96, original pivot and zero XYZ rotation');
  if(config.metin2IncludeDoodads||config.metin2MirrorDDS)fail('disable WMO doodad baking and automatic DDS mirror for staged map export');
+ if(config.metin2WriteRig===true||config.metin2AnimateWmoDoodads===true||(config.metin2PlatformBone??-1)!==-1)fail('disable native rig, animated WMO doodads and platform collision split for static map export');
  if(!config.metin2TexturePrefix||String(config.metin2TexturePrefix).trim()!==String(config.metin2TexturePrefix).trim().replace(/\\/g,'/').replace(/\/+$/,''))fail('set an explicit game texture prefix with forward slashes and no trailing slash');
 }
 // The per-placement scale is binary32, matching the native editor/compiler.
