@@ -84,6 +84,6 @@ async function exportMapModels(inventory,{io,join,root,convert,hash=null,cancel=
    assets.push({...j,status:'failed',error:String(e.message||e).slice(0,1000)});
   }
  }
- return {version:1,...(objectScaling==='instance'?{objectScaling:'instance'}:{}),scope:objectScaling==='instance'?'per-bundle canonical model IDs; original pivot; placement scale retained in inventory':'per-bundle unique model IDs and source scale variants; original pivot; no native placement',readyForNativePlacement:false,assets,converted:assets.filter(a=>a.status==='converted').length,failed:assets.filter(a=>a.status==='failed').length};
+ return {version:objectScaling==='instance'?2:1,...(objectScaling==='instance'?{objectScaling:'instance'}:{}),scope:objectScaling==='instance'?'per-bundle canonical model IDs; original pivot; placement scale retained in inventory':'per-bundle unique model IDs and source scale variants; original pivot; no native placement',readyForNativePlacement:false,assets,converted:assets.filter(a=>a.status==='converted').length,failed:assets.filter(a=>a.status==='failed').length};
 }
 module.exports={assetExportProfile,modelJobs,checkModelReport,exportMapModels,instanceScale,scalingMode};

@@ -46,18 +46,19 @@ test('unrelated duplicate legacy CRCs are blocked from allocation and ambiguous 
  assertReusablePropertyCRC(9,catalog,reserved,'other.prb');
 });
 
-test('native installation publishes matching model, property, collision and placements; reuses identical files and rejects conflicts',()=>{
+for(const mode of ['baked','instance'])test(mode+' native installation publishes matching model, property, collision and placements; reuses identical files and rejects conflicts',()=>{
+ const native=mode==='instance';
  const {importNativeObjects}=require('../src/js/3D/exporters/Metin2MapNativeObjects');
  const fs=require('node:fs'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-native-map-'));
  const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
  const bundleRoot=path.join(root,'bundle'),ymirRoot=path.join(root,'ymir'),propertyRoot=path.join(root,'editor','Property'),ddsDir=path.join(ymirRoot,'terrain','wow');
- const folder='m2_17_s512',stem='tree_17_s512.metin2',dir=path.join(bundleRoot,'objects','models',folder),prefix='d:/ymir work/terrain/wow';
- const asset={type:'M2',fileDataID:17,key:'M2:17:512',folder,stem:'tree_17_s512',scaleRaw:512,scale:48,status:'converted',gr2:folder+'/'+stem+'.gr2',amphycol:folder+'/'+stem+'.amphycol',report:folder+'/'+stem+'.collision.json',collision:'generated',dds:[]};
- const inventory={assets:[{type:'M2',fileDataID:17}],placements:[{type:'M2',fileDataID:17,scaleRaw:512}]};
- const metadata={path:'objects/model-export.json',converted:1,failed:0};
+ const folder=native?'m2_17':'m2_17_s512',baseStem=native?'tree_17':'tree_17_s512',stem=baseStem+'.metin2',dir=path.join(bundleRoot,'objects','models',folder),prefix='d:/ymir work/terrain/wow';
+ const asset={type:'M2',fileDataID:17,key:native?'M2:17':'M2:17:512',folder,stem:baseStem,scaleRaw:native?1024:512,scale:native?96:48,status:'converted',gr2:folder+'/'+stem+'.gr2',amphycol:folder+'/'+stem+'.amphycol',report:folder+'/'+stem+'.collision.json',collision:'generated',dds:[]};
+ const inventory={assets:[{type:'M2',fileDataID:17}],placements:[{type:'M2',fileDataID:17,scaleRaw:512},...(native?[{type:'M2',fileDataID:17,scaleRaw:1536}]:[])]};
+ const metadata={path:'objects/model-export.json',converted:1,failed:0,...(native?{objectScaling:'instance'}:{})};
  const pos={type:'M2',fileDataID:17,uniqueId:1,scaleRaw:512,mapLocalCm:[26000,100,1234],sourceRotation:[0,180,0]};
- const plan={mapSize:[2,2],positions:[pos],outside:[],blocked:[],unresolvedCount:0};
+ const plan={mapSize:[2,2],positions:[pos,...(native?[{...pos,uniqueId:2,scaleRaw:1536,mapLocalCm:[26500,100,1234]}]:[])],outside:[],blocked:[],unresolvedCount:0};
  const write=(file,data)=>fs.writeFileSync(file,data);
  const mkdir=p=>fs.mkdirSync(p,{recursive:true});
  const installFile=(src,dest,created)=>{
@@ -74,10 +75,10 @@ test('native installation publishes matching model, property, collision and plac
   const dds=Buffer.alloc(144);dds.write('DDS ');dds.writeUInt32LE(124,4);dds.writeUInt32LE(1,12);dds.writeUInt32LE(1,16);dds.writeUInt32LE(1,28);dds.writeUInt32LE(32,76);dds.write('DXT5',84);
   const texture={file:'tree_17.dds',sha256:hash(dds),format:'BC3_UNORM',width:1,height:1,mips:1};
   asset.dds=[{file:folder+'/'+texture.file,sha256:texture.sha256}];
-  const report={version:2,source:{type:'M2',fileDataID:17},units:'centimetres',axis:'Z-up',scale:48,pivotMode:'original',rotationDegreesXYZ:[0,0,0],gr2:{backend:'granny-sdk',nativeDecoder:'native-read-pass',roundtripGeometry:'pass',outputTriangles:3},collisionTriangles:1,amphycolWritten:true,validation:'reader-validated',dds:[texture],materialBindings:[{texture:prefix+'/'+texture.file}]};
+  const report={version:2,source:{type:'M2',fileDataID:17},units:'centimetres',axis:'Z-up',scale:native?96:48,pivotMode:'original',rotationDegreesXYZ:[0,0,0],gr2:{backend:'granny-sdk',nativeDecoder:'native-read-pass',roundtripGeometry:'pass',outputTriangles:3},collisionTriangles:1,amphycolWritten:true,validation:'reader-validated',dds:[texture],materialBindings:[{texture:prefix+'/'+texture.file}]};
   write(path.join(dir,texture.file),dds);write(path.join(dir,stem+'.gr2'),'synthetic GR2 fixture');write(path.join(dir,stem+'.amphycol'),'AMPHYCOLsynthetic collision fixture');
   asset.gr2Sha256=hash(fs.readFileSync(path.join(dir,stem+'.gr2')));asset.amphycolSha256=hash(fs.readFileSync(path.join(dir,stem+'.amphycol')));
-  write(path.join(dir,stem+'.collision.json'),JSON.stringify(report));write(path.join(bundleRoot,'objects','model-export.json'),JSON.stringify({version:1,converted:1,failed:0,assets:[asset]}));
+  write(path.join(dir,stem+'.collision.json'),JSON.stringify(report));write(path.join(bundleRoot,'objects','model-export.json'),JSON.stringify({version:native?2:1,...(native?{objectScaling:'instance'}:{}),converted:1,failed:0,assets:[asset]}));
   function run(name){
    const stage=path.join(root,name+'-stage'),output=path.join(ymirRoot,name),created=[];
    mkdir(path.join(stage,'001000'));
@@ -87,16 +88,21 @@ test('native installation publishes matching model, property, collision and plac
    }catch(e){for(const dest of created.reverse())fs.unlinkSync(dest);throw e;}
   }
   const first=run('map_a');
-  assert.equal(first.result.placed,1);assert.equal(first.result.skipped,0);assert.equal(first.created.length,4);
+  assert.equal(first.result.placed,native?2:1);assert.equal(first.result.skipped,0);assert.equal(first.created.length,4);
   const crc=first.result.installed[0].crc;
   assert.notEqual(crc,123);assert.notEqual(crc,1740984444);
   assert.deepEqual(first.result.duplicatePropertyCRCs,[{crc:1740984444,files:['legacy_a.prb','legacy_b.prb']}]);
   assert.equal(fs.readFileSync(legacyA,'utf8'),legacyText);assert.equal(fs.readFileSync(legacyB,'utf8'),legacyText);
   assert.match(fs.readFileSync(first.result.installed[0].property,'utf8'),/^YPRT\r\n\d+\r\npropertytype/);
-  assert.match(fs.readFileSync(path.join(first.stage,'001000','AreaData.txt'),'utf8'),/ObjectCount 1/);
+  const area=fs.readFileSync(path.join(first.stage,'001000','AreaData.txt'),'utf8');
+  assert.match(area,new RegExp('ObjectCount '+(native?2:1)));
+  if(native){assert.match(area,/ObjectScaleVersion 1/);assert.match(area,/scale32=3f000000/);assert.match(area,/scale32=3fc00000/);assert.deepEqual(first.result.placements.map(p=>p.crc),[crc,crc]);}
+  else assert.doesNotMatch(area,/ObjectScaleVersion|scale32=/);
   assert.equal(fs.readFileSync(path.join(first.stage,'amphy-editor-mode.txt'),'utf8'),'absolute-z-v1\n');
   const bindings=JSON.parse(fs.readFileSync(path.join(first.stage,'collision-bindings.json'),'utf8'));
   assert.equal(bindings.assets[crc].basis,'render');
+  assert.equal(bindings.assets[crc].allowUniformScale,native?true:undefined);
+  if(native){delete metadata.objectScaling;assert.throws(()=>run('map_wrong_mode'),/scaling mode mismatch/);metadata.objectScaling='instance';}
   assert.equal(fs.readFileSync(path.resolve(first.output,bindings.assets[crc].collision),'utf8'),'AMPHYCOLsynthetic collision fixture');
   const second=run('map_b');assert.equal(second.created.length,0);assert.equal(second.result.installed[0].crc,crc);
   const ambiguous=path.join(propertyRoot,'duplicate_generated.prb');write(ambiguous,fs.readFileSync(first.result.installed[0].property));

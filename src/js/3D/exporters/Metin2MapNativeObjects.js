@@ -136,8 +136,8 @@ function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ym
   }
  }
  const exportData=json(path.join(bundleRoot,'objects','model-export.json'));
- if(exportData.version!==1||!Array.isArray(exportData.assets)||exportData.assets.length>10000||exportData.converted!==metadata.converted||exportData.failed!==metadata.failed||exportData.assets.length!==metadata.converted+metadata.failed)throw Error('Invalid native model export manifest');
  const mode=scalingMode(exportData.objectScaling===undefined?'baked':exportData.objectScaling);
+ if(exportData.version!==(mode==='instance'?2:1)||!Array.isArray(exportData.assets)||exportData.assets.length>10000||exportData.converted!==metadata.converted||exportData.failed!==metadata.failed||exportData.assets.length!==metadata.converted+metadata.failed)throw Error('Invalid native model export manifest');
  if(mode!==scalingMode(metadata.objectScaling===undefined?'baked':metadata.objectScaling))throw Error('Model export scaling mode mismatch');
  const sourceAssets=new Set(inventory.assets.map(a=>a.type+':'+a.fileDataID));
  const sourceScales=new Set(inventory.placements.map(p=>p.type+':'+p.fileDataID+':'+p.scaleRaw));
