@@ -134,10 +134,21 @@ test('terrain material capture verifies CASC source identity and keeps original 
   class BLPFile{constructor(){this.width=1;this.height=1;this.encoding=3;this.alphaDepth=8;this.alphaEncoding=0;this.mapCount=1;}toUInt8Array(){return Uint8Array.from([11,22,33,44]);}}
   const casc={getFileByName:async()=>({raw:wdt}),getFile:async id=>({raw:({100:adt,101:tex,7:Buffer.from('synthetic BLP')})[id]})};
   const args={bundleRoot:f.bundle,casc,listfile:{},WDTLoader,BLPFile};
-  await assert.rejects(()=>captureTerrainMaterials({...args,casc:{...casc,getFileByName:async()=>({raw:Buffer.from('changed')})}}),/WDT differs/);
-  const r=await captureTerrainMaterials(args);
+  await assert.rejects(()=>captureTerrainMaterials({...args,casc:{...casc,getFileByName:async()=>({raw:Buffer.from('changed')})}}),/WDT is invalid/);
+  const wrongFlags=Buffer.alloc(4);wrongFlags.writeUInt32LE(4);
+  await assert.rejects(()=>captureTerrainMaterials({...args,casc:{...casc,getFileByName:async()=>({raw:chunk('MPHD',wrongFlags)})}}),/terrain flags differ/);
+  const changedWdt=Buffer.concat([wdt,chunk('UNKN',Buffer.from('other terrain metadata'))]);
+  const changedCasc={...casc,getFileByName:async()=>({raw:changedWdt})};
+  await assert.rejects(()=>captureTerrainMaterials({...args,casc:{...changedCasc,getFile:async id=>id===101?{raw:Buffer.from('changed ADT')}:casc.getFile(id)}}),/ADT differs from bundle/);
+  assert.equal(fs.existsSync(f.bundle+'_materials_v1'),false);
+  const messages=[];
+  const r=await captureTerrainMaterials({...args,casc:changedCasc,log:s=>messages.push(s)});
+  assert.equal(r.verification.wdtExact,false);assert.equal(r.verification.selectedAdtFilesVerified,2);
+  assert.equal(r.verification.originalWdtSha256,hash(wdt));assert.equal(r.verification.currentWdtSha256,hash(changedWdt));
+  assert.ok(messages.some(s=>s.includes('accepted changed WDT')));
   assert.equal(r.directory,f.bundle+'_materials_v1');assert.equal(r.blendMode,'height-weighted');assert.equal(r.textureCount,1);
   const loaded=loadTerrainMaterials(f.bundle,r.directory);
+  assert.deepEqual(loaded.materialManifest.cascVerification,r.verification);
   assert.deepEqual([...loaded.textures.get(7).data],[11,22,33,44]);
   assert.deepEqual(fs.readFileSync(path.join(f.bundle,'raw','kalimdor_0_0.adt')),adt);
   await assert.rejects(()=>captureTerrainMaterials(args),/already exists/);

@@ -59,23 +59,48 @@ function decodedPixels(blp){
  if(blp.alphaDepth===0)for(let i=3;i<data.length;i+=4)data[i]=255;
  return data;
 }
-async function captureTerrainMaterials({bundleRoot,casc,listfile,WDTLoader,BLPFile,cancel=()=>{},progress=()=>{}}){
- const source=sourceTerrain(bundleRoot),{fingerprint,manifest}=source;
- const output=source.root+'_materials_v1';
- if(fs.existsSync(output))throw Error('Material output already exists; keep it or rename it before capturing again: '+output);
+// Only MPHD bits 0x04 (large alpha) and 0x80 (height blending) affect
+// this material pipeline. The selected root and tex0 ADTs must still
+// match exactly. A WDT can change elsewhere on the continent.
+const MATERIAL_FLAGS=0x84;
+function verifyWdt(bytes,fingerprint){
+ let flags;
+ try{
+  const mphd=chunks(bytes).filter(c=>c.tag==='MPHD');
+  if(mphd.length!==1||mphd[0].size<4)throw Error('expected one MPHD');
+  flags=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(mphd[0].start,true);
+ }catch(e){throw Error('Current CASC WDT is invalid: '+e.message);}
+ const currentWdtSha256=hash(bytes),wdtExact=currentWdtSha256===fingerprint.wdtSha256;
+ if((flags&MATERIAL_FLAGS)!==(fingerprint.flags&MATERIAL_FLAGS))
+  throw Error('Current CASC WDT terrain flags differ from bundle (0x84 mask): original 0x'+(fingerprint.flags&MATERIAL_FLAGS).toString(16)+', current 0x'+(flags&MATERIAL_FLAGS).toString(16)+'; choose original WoW build');
+ return {originalWdtSha256:fingerprint.wdtSha256,currentWdtSha256,wdtExact,originalFlags:fingerprint.flags,currentFlags:flags,relevantFlagsMask:MATERIAL_FLAGS};
+}
+async function verifyTerrainSource({fingerprint,manifest,casc,listfile,WDTLoader,cancel=()=>{},progress=()=>{},log=()=>{}}){
+ cancel();
  const wdtData=await casc.getFileByName('world/maps/'+manifest.mapDir+'/'+manifest.wdt);
- if(hash(wdtData.raw)!==fingerprint.wdtSha256)throw Error('Current CASC WDT differs from bundle; choose the original WoW build');
+ const verification=verifyWdt(wdtData.raw,fingerprint);
  const wdt=new WDTLoader(wdtData);await wdt.load();
- // Verify current CASC ADTs, not just the map name/FileDataIDs.
+ if(!verification.wdtExact)log('Terrain material capture: WDT hash changed; relevant flags match. Checking selected ADTs. Original '+verification.originalWdtSha256+', current '+verification.currentWdtSha256);
+ let verified=0;
  for(let i=0;i<fingerprint.sources.length;i++){
   cancel();const s=fingerprint.sources[i],entry=wdt.entries?.[s.tile],base='world/maps/'+manifest.mapDir+'/';
   progress('Verifying source terrain build',i+1,fingerprint.sources.length);
   for(const [name,id,expected] of [[s.root,entry?.rootADT,s.rootSha256],[s.tex,entry?.tex0ADT,s.texSha256]]){
+   cancel();
    const resolved=id||listfile.getByFilename(base+name);if(!resolved)throw Error('Missing source ADT '+name);
-   const file=await casc.getFile(resolved);
-   if(hash(file.raw)!==expected)throw Error('Current CASC ADT differs from bundle: '+name);
+   const file=await casc.getFile(resolved),actual=hash(file.raw);
+   if(actual!==expected)throw Error('Current CASC ADT differs from bundle: '+name+' (FileDataID '+resolved+', original SHA256 '+expected+', current '+actual+'); choose original WoW build');
+   verified++;
   }
  }
+ if(!verification.wdtExact)log('Terrain material capture: accepted changed WDT; all '+verified+' selected ADT files are byte-identical and terrain flags match.');
+ return {...verification,selectedAdtFilesVerified:verified,originalBlpHashesAvailable:false};
+}
+async function captureTerrainMaterials({bundleRoot,casc,listfile,WDTLoader,BLPFile,cancel=()=>{},progress=()=>{},log=()=>{}}){
+ const source=sourceTerrain(bundleRoot),{fingerprint,manifest}=source;
+ const output=source.root+'_materials_v1';
+ if(fs.existsSync(output))throw Error('Material output already exists; keep it or rename it before capturing again: '+output);
+ const verification=await verifyTerrainSource({fingerprint,manifest,casc,listfile,WDTLoader,cancel,progress,log});
  const stage=fs.mkdtempSync(path.join(path.dirname(output),'.terrain-materials-')),entries=[];
  try{
   for(let i=0;i<source.ids.length;i++){
@@ -88,10 +113,10 @@ async function captureTerrainMaterials({bundleRoot,casc,listfile,WDTLoader,BLPFi
    fs.writeFileSync(path.join(stage,rgbaName),rgba,{flag:'wx'});
    entries.push({id,roles,sourceFile,sourceSha256:hash(raw),rgbaFile:rgbaName,rgbaSha256:hash(rgba),width:blp.width,height:blp.height,encoding:blp.encoding,alphaDepth:blp.alphaDepth,alphaEncoding:blp.alphaEncoding,mips:blp.mapCount,diagnostics:alphaDiagnostics(pixels)});
   }
-  const manifest={version:1,format:'wow-terrain-materials-v1',source:fingerprint,stats:source.stats,blendMode:source.modern?'height-weighted':'legacy-sequential-alpha',textures:entries,limitations:['Original BLP mip chains preserved; RGBA diagnostic uses mip 0','CASC WDT and ADT bytes verified; old bundles do not record original BLP hashes','No native shader consumer in this capture step']};
+  const manifest={version:1,format:'wow-terrain-materials-v1',source:fingerprint,cascVerification:verification,stats:source.stats,blendMode:source.modern?'height-weighted':'legacy-sequential-alpha',textures:entries,limitations:['Original BLP mip chains preserved; RGBA diagnostic uses mip 0','Selected CASC ADT bytes and WDT terrain flags verified; full WDT hash recorded separately; old bundles do not record original BLP hashes','No native shader consumer in this capture step']};
   fs.writeFileSync(path.join(stage,'terrain-materials.json'),JSON.stringify(manifest,null,2)+'\n',{flag:'wx'});
   cancel();if(fs.existsSync(output))throw Error('Output already exists');fs.renameSync(stage,output);
-  return {directory:output,textureCount:entries.length,blendMode:manifest.blendMode,stats:source.stats};
+  return {directory:output,textureCount:entries.length,blendMode:manifest.blendMode,stats:source.stats,verification};
  }catch(e){fs.rmSync(stage,{recursive:true,force:true});throw e;}
 }
 function loadTerrainMaterials(bundleRoot,materialDir){
@@ -110,4 +135,4 @@ function loadTerrainMaterials(bundleRoot,materialDir){
  }
  return {...source,textures,materialManifest:manifest};
 }
-module.exports={sourceTerrain,rgbaFile,readRGBA,decodedPixels,captureTerrainMaterials,loadTerrainMaterials};
+module.exports={sourceTerrain,rgbaFile,readRGBA,decodedPixels,verifyWdt,verifyTerrainSource,captureTerrainMaterials,loadTerrainMaterials};

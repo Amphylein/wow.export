@@ -422,9 +422,10 @@ module.exports = {
 				const bundle=this.mapCreator.bundle.trim();
 				if(!path.isAbsolute(bundle))throw Error('Select the existing terrain bundle directory');
 				const result=await captureTerrainMaterials({bundleRoot:bundle,casc:this.$core.view.casc,listfile,WDTLoader,BLPFile,
+					log:message=>log.write('%s',message),
 					cancel:()=>{if(this.$core.view.exportCancelled)throw Error('Export cancelled');},
 					progress:(name,value,max)=>{helper.setCurrentTaskName(name);helper.setCurrentTaskMax(max);helper.setCurrentTaskValue(value);this.mapCreatorStatus=name+' '+value+'/'+max;}});
-				this.mapCreatorStatus='Material pack: '+result.directory+' | '+result.blendMode+' | '+result.textureCount+' source textures';
+				this.mapCreatorStatus='Material pack: '+result.directory+' | '+result.blendMode+' | '+result.textureCount+' source textures'+(result.verification.wdtExact?'':' | Changed WDT accepted; selected ADTs verified');
 				helper.mark(result.directory,true);
 			}catch(e){this.mapCreatorStatus='Error: '+e.message;helper.mark('Terrain material pack',false,e.message,e.stack);}
 			finally{helper.finish();}

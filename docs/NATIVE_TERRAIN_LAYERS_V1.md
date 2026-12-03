@@ -105,8 +105,8 @@ TextureSet mappings still fail. Then rerun the splat installer normally.
 ## Source material capture and CPU reference (v1)
 
 In Maps → Metin2 Map Creator, enter an existing bundle path and select
-**Capture original terrain materials (no models)**. This verifies the active
-CASC WDT and split ADTs byte-for-byte against the bundle and writes a new
+**Capture original terrain materials (no models)**. This verifies the active CASC WDT terrain flags (0x84 mask) and selected
+root/tex0 ADTs byte-for-byte against the bundle, then writes a new
 sibling directory with suffix `_materials_v1`. Every referenced diffuse and
 (effective, when WDT flag 0x80 is set) height BLP is retained, with its original
 mip data plus decoded mip-0 WRG1 RGBA (12-byte header: magic, width, height,
@@ -130,3 +130,16 @@ Five reference/codec tests, synthetic source WDT/MHID/MCCV scan, mocked CASC
 capture/reload, corrupt-data rejection and the existing converter self-test
 passed in an isolated JS environment. The integration test is provided for
 actual Node filesystem verification. NW.js/CASC on Windows is still pending.
+
+### WDT changes between builds
+
+A whole-continent WDT SHA-256 mismatch is no longer a hard failure by itself.
+The original bundle remains authoritative. The material exporter requires
+matching MPHD bits 0x04 and 0x80 and byte-identical current root/tex0 ADTs
+for every selected tile; malformed WDT, changed relevant flags or selected
+ADT bytes still fail before publication. Logs report both WDT hashes and
+acceptance after selected ADT checks. `cascVerification` in the material
+manifest records both hashes, flags, exact-match status and verified ADT
+count. Existing material manifests remain readable. Original BLP hashes
+are not available in old bundles, so this cannot prove texture-build identity.
+No installed DDS, map or model is modified by this capture.

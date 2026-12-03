@@ -35,3 +35,16 @@ test('RGBA material binary bounds and corrected palette alpha nibbles',()=>{
  const file=rgbaFile(2,1,pixels),image=readRGBA(file);assert.deepEqual([...image.data],[...pixels]);assert.equal(image.width,2);
  assert.throws(()=>readRGBA(file.subarray(0,file.length-1)),/size/);
 });
+
+test('WDT verification accepts unrelated changes but rejects relevant flags and malformed chunks',()=>{
+ const {verifyWdt}=require('../src/js/3D/exporters/Metin2TerrainMaterials');
+ const hash=b=>require('node:crypto').createHash('sha256').update(b).digest('hex');
+ const wdt=flags=>{const b=Buffer.alloc(12);b.write('DHPM');b.writeUInt32LE(4,4);b.writeUInt32LE(flags,8);return b;};
+ const old=wdt(0x84),fingerprint={flags:0x84,wdtSha256:hash(old)};
+ assert.equal(verifyWdt(old,fingerprint).wdtExact,true);
+ const v=verifyWdt(wdt(0x184),fingerprint);assert.equal(v.wdtExact,false);assert.equal(v.currentFlags,0x184);
+ assert.throws(()=>verifyWdt(wdt(0x04),fingerprint),/terrain flags differ/);
+ assert.throws(()=>verifyWdt(wdt(0x80),fingerprint),/terrain flags differ/);
+ assert.throws(()=>verifyWdt(old.subarray(0,11),fingerprint),/WDT is invalid/);
+ assert.throws(()=>verifyWdt(Buffer.concat([old,old]),fingerprint),/WDT is invalid/);
+});
