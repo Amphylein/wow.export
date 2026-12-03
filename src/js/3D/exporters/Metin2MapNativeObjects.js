@@ -69,13 +69,13 @@ function buildPlacementRows(plan,assets,mode='baked'){
  mode=scalingMode(mode);
  const rows=new Map(),skipped=[...plan.outside.map(p=>({uniqueId:p.uniqueId,type:p.type,reason:'Origin outside selected map'})),...plan.blocked.map(p=>({uniqueId:p.uniqueId,type:p.type,reason:p.reason}))],placed=[];
  for(const p of plan.positions){
-  const scale=mode==='instance'?instanceScale(p.scaleRaw):1;
+  const scale=mode==='instance'?instanceScale(p.scaleRaw,plan.cmPerWowUnit??96):1;
   if(scale===null){skipped.push({type:p.type,uniqueId:p.uniqueId,reason:'Source scale outside native instance range',scaleRaw:p.scaleRaw});continue;}
   const key=p.type+':'+p.fileDataID+(mode==='instance'||p.scaleRaw===1024?'':':'+p.scaleRaw),a=assets.get(key);
   if(!a){skipped.push({type:p.type,uniqueId:p.uniqueId,reason:p.scaleRaw===0?'Zero/ambiguous source scale':'No verified model for source scale',key});continue;}
   const [x,y,z]=p.mapLocalCm,pos=[Math.fround(x),Math.fround(-y),Math.fround(z)];
   const sector=[Math.floor(pos[0]/25600),Math.floor(-pos[1]/25600)];
-  if(sector.some((n,i)=>n<0||n>=plan.mapSize[i])){skipped.push({type:p.type,uniqueId:p.uniqueId,reason:'Origin rounds outside native map'});continue;}
+  if(sector.some((n,i)=>n<0||n>=plan.mapSize[i])||(plan.sourceExtentCm&&(pos[0]>=plan.sourceExtentCm[0]||-pos[1]>=plan.sourceExtentCm[1]))){skipped.push({type:p.type,uniqueId:p.uniqueId,reason:'Origin rounds outside native map'});continue;}
   const rot=nativeRotation(p.sourceRotation),name=String(sector[0]*1000+sector[1]).padStart(6,'0');
   if(!rows.has(name))rows.set(name,[]);
   rows.get(name).push({position:pos,ypr:rot.ypr,crc:a.crc,...(mode==='instance'?{scale}:{})});
@@ -139,6 +139,7 @@ function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ym
  const mode=scalingMode(exportData.objectScaling===undefined?'baked':exportData.objectScaling);
  if(exportData.version!==(mode==='instance'?2:1)||!Array.isArray(exportData.assets)||exportData.assets.length>10000||exportData.converted!==metadata.converted||exportData.failed!==metadata.failed||exportData.assets.length!==metadata.converted+metadata.failed)throw Error('Invalid native model export manifest');
  if(mode!==scalingMode(metadata.objectScaling===undefined?'baked':metadata.objectScaling))throw Error('Model export scaling mode mismatch');
+ if((plan.cmPerWowUnit??96)!==96&&mode!=='instance')throw Error('Variable world scale requires canonical instance models');
  const sourceAssets=new Set(inventory.assets.map(a=>a.type+':'+a.fileDataID));
  const sourceScales=new Set(inventory.placements.map(p=>p.type+':'+p.fileDataID+':'+p.scaleRaw));
  const modelFolder=path.join(bundleRoot,'objects','models'),assets=new Map(),seen=new Set(),bindings={},installed=[];

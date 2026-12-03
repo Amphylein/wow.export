@@ -31,3 +31,9 @@ test('optional environment omits both arguments and native install requires expl
  const n=mapCreatorArgs({...form,environment:'',installModels:true,ymirRoot:'D:/ymir work',propertyDir:'C:/WorldEditor/Property'},false,path);
  assert.equal(n[n.indexOf('--property-dir')+1],'C:/WorldEditor/Property');
 });
+
+test('world scale is passed to inspect and creation, invalid values rejected',()=>{
+ const args=mapCreatorArgs({...form,worldScale:85},true,path);assert.deepEqual(args.slice(0,5),['--inspect','--bundle',form.bundle,'--world-scale','85']);
+ assert.ok(mapCreatorArgs({...form,worldScale:80},false,path).includes('80'));
+ assert.throws(()=>mapCreatorArgs({...form,worldScale:0},true,path),/World scale/);
+});

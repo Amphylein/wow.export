@@ -10,9 +10,10 @@ function assetExportProfile(config,env={}){
  if(!config.metin2TexturePrefix||String(config.metin2TexturePrefix).trim()!==String(config.metin2TexturePrefix).trim().replace(/\\/g,'/').replace(/\/+$/,''))fail('set an explicit game texture prefix with forward slashes and no trailing slash');
 }
 // The per-placement scale is binary32, matching the native editor/compiler.
-function instanceScale(raw){
+function instanceScale(raw,cmPerWowUnit=96){
+ if(!Number.isInteger(cmPerWowUnit)||cmPerWowUnit<60||cmPerWowUnit>110)throw Error('Invalid world scale');
  if(!Number.isInteger(raw)||raw<0||raw>65535)throw Error('Invalid map asset placement scale');
- const scale=Math.fround(raw/1024);
+ const scale=Math.fround(raw/1024*cmPerWowUnit/96);
  return scale>=Math.fround(.01)&&scale<=100?scale:null;
 }
 function scalingMode(mode='baked'){

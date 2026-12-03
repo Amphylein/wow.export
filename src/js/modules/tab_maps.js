@@ -307,10 +307,14 @@ module.exports = {
 					<fieldset :disabled="$core.view.isBusy" style="border:0; padding:0; margin:0; min-width:0;">
 						<label>Terrain bundle</label>
 						<component :is="$components.FileField" v-model="mapCreator.bundle"></component>
+						<label>World scale (cm per WoW unit)</label>
+						<input type="number" min="60" max="110" step="1" v-model.number="mapCreator.worldScale" @input="mapCreatorInspection=null"/>
+						<p>96 = original import. Other scales require Native Instance Scaling for model placement. Re-inspect after changing scale.</p>
 						<input type="button" value="Inspect bundle" @click="run_map_creator(true)"/>
 						<input type="button" value="Capture original terrain materials (no models)" @click="capture_terrain_materials" :disabled="!mapCreator.bundle.trim()"/>
 						<div v-if="mapCreatorInspection && mapCreatorInspectedBundle === mapCreator.bundle.trim()">
-							<p>{{ mapCreatorInspection.mapSize.join(' x ') }} sectors | {{ mapCreatorInspection.textureFileDataIDs.length }} terrain textures</p>
+							<p>{{ mapCreatorInspection.mapSize.join(' x ') }} sectors | Scale {{mapCreatorInspection.cmPerWowUnit}} | {{ mapCreatorInspection.textureFileDataIDs.length }} terrain textures</p>
+							<p v-if="mapCreatorInspection.cmPerWowUnit !== 96">Source extent: {{(mapCreatorInspection.sourceExtentCm[0]/100).toFixed(2)}} x {{(mapCreatorInspection.sourceExtentCm[1]/100).toFixed(2)}} m. Padding has blocked attributes. Advanced terrain sidecars currently require scale 96.</p>
 							<p v-if="mapCreatorInspection.legacyUVRefresh">Old bundle: corrected UV scale will be installed as a new TextureSet without re-export.</p>
 							<p v-if="mapCreatorInspection.textureUVConflicts.length">UV scale conflicts: {{mapCreatorInspection.textureUVConflicts.length}} (most frequent scale used).</p>
 							<p>Water layers (verify source LiquidType IDs):</p>
@@ -410,7 +414,7 @@ module.exports = {
 	`,
 
 	data() {
-		return {mapCreatorOpen:false,mapCreator:{bundle:'',mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'',waterTypes:'',installModels:false,ymirRoot:'D:/ymir work',propertyDir:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:''};
+		return {mapCreatorOpen:false,mapCreator:{bundle:'',worldScale:96,mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'',waterTypes:'',installModels:false,ymirRoot:'D:/ymir work',propertyDir:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:''};
 	},
 	computed: {
 		mapCreatorLiquids(){return waterSummary(this.mapCreatorInspection);}

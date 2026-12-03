@@ -3,6 +3,9 @@ function mapCreatorArgs(form,inspect,path){
  const bundle=String(form.bundle||'').trim();
  if(!path.isAbsolute(bundle))throw Error('Select an absolute terrain bundle directory');
  const args=inspect?['--inspect','--bundle',bundle]:['--bundle',bundle];
+ const scale=Number(form.worldScale??96);
+ if(!Number.isInteger(scale)||scale<60||scale>110)throw Error('World scale must be an integer from 60 to 110');
+ if(scale!==96)args.push('--world-scale',String(scale));
  const water=String(form.waterTypes||'').trim();
  if(water){
   const ids=water.split(',').map(x=>x.trim());

@@ -60,7 +60,13 @@ function parseTextures(bytes,big){
  return out;
 }
 
-function makeGrid(all){
+function worldScale(value=96){
+ const n=Number(value);
+ if(!Number.isInteger(n)||n<60||n>110)throw Error("World scale must be an integer from 60 to 110 cm/WoW unit");
+ return n;
+}
+function makeGrid(all,cmPerWowUnit=96){
+ cmPerWowUnit=worldScale(cmPerWowUnit);
  if(!all.length)throw Error("no ADT data");
  const step=100/3,grid=new Map();
  let maxX=-Infinity,maxY=-Infinity;for(const c of all){maxX=Math.max(maxX,c.x);maxY=Math.max(maxY,c.y);}
@@ -74,9 +80,10 @@ function makeGrid(all){
  if(c.holesLow||(c.flags&0x10000&&c.holesHigh.some(Boolean)))holes++;
  }
  if(nx%16||ny%16||grid.size!==nx*ny)throw Error("select a complete rectangular set of ADT tiles");
- const countX=nx/8,countY=ny/8;
+ const extentCm=[nx*100*cmPerWowUnit/3,ny*100*cmPerWowUnit/3];
+ const countX=Math.ceil(extentCm[0]/25600),countY=Math.ceil(extentCm[1]/25600);
  if(countX>256||countY>256)throw Error("map exceeds nominal Metin2 limit");
- return {grid,nx,ny,countX,countY,minH,maxH,holes,maxX,maxY};
+ return {grid,nx,ny,countX,countY,minH,maxH,holes,maxX,maxY,cmPerWowUnit,extentCm};
 }
 
 function sampleHeight(c,x,y){
@@ -91,7 +98,8 @@ function sampleHeight(c,x,y){
 
 function at(g,x,y,perChunk){
  const clamp=(n,max)=>Math.min(max,Math.max(0,n));
- x=clamp(x,g.nx*perChunk);y=clamp(y,g.ny*perChunk);
+ const ratio=96/(g.cmPerWowUnit??96);
+ x=clamp(x*ratio,g.nx*perChunk);y=clamp(y*ratio,g.ny*perChunk);
  const cx=Math.min(g.nx-1,Math.floor(x/perChunk)),cy=Math.min(g.ny-1,Math.floor(y/perChunk));
  return {c:g.grid.get(cx+","+cy),u:(x-cx*perChunk)/perChunk,v:(y-cy*perChunk)/perChunk};
 }
@@ -100,7 +108,7 @@ function nativeHeight(g,sx,sy,scale){
  const data=new Uint8Array(131*131*2),view=new DataView(data.buffer);
  for(let y=-1;y<=129;y++)for(let x=-1;x<=129;x++){
  const {c,u,v}=at(g,sx*128+x,sy*128+y,16);
- const z=(sampleHeight(c,u*8,v*8)-g.minH)*96+1000;
+ const z=(sampleHeight(c,u*8,v*8)-g.minH)*(g.cmPerWowUnit??96)+1000;
  const raw=Math.round(z/scale);
  if(raw<0||raw>65535)throw Error("height out of range");
  view.setUint16(((y+1)*131+x+1)*2,raw,true);
@@ -126,10 +134,29 @@ function dominant(c,u,v){
  return id;
 }
 
+// Exact source alpha-texel area integration for the non-aligned native grid.
+function scaledDominant(g,x,y){
+ const unit=64*3/(g.cmPerWowUnit*100)*100; // native 100 cm tile to alpha texels
+ const weights=new Map(),add=(ix,iy,w)=>{
+  ix=Math.max(0,Math.min(g.nx*64-1,ix));iy=Math.max(0,Math.min(g.ny*64-1,iy));
+  const c=g.grid.get(Math.floor(ix/64)+","+Math.floor(iy/64));
+  let remaining=1;
+  for(let k=c.layers.length-1;k>=0;k--){
+   const l=c.layers[k],a=k===0?1:l.alpha[(iy%64)*64+ix%64]/255;
+   weights.set(l.id,(weights.get(l.id)||0)+w*a*remaining);remaining*=1-a;
+  }
+ };
+ const x0=x*unit,y0=y*unit,x1=(x+1)*unit,y1=(y+1)*unit;
+ for(let iy=Math.floor(y0);iy<Math.ceil(y1);iy++)for(let ix=Math.floor(x0);ix<Math.ceil(x1);ix++){
+  const w=(Math.min(x1,ix+1)-Math.max(x0,ix))*(Math.min(y1,iy+1)-Math.max(y0,iy));
+  if(w>0)add(ix,iy,w);
+ }
+ let best=-1,id=0;for(const [k,w] of weights)if(w>best){best=w;id=k;}return id;
+}
 function nativeTiles(g,sx,sy,mapping){
  const data=new Uint8Array(258*258);
  for(let y=-1;y<=256;y++)for(let x=-1;x<=256;x++){
- const {c,u,v}=at(g,sx*256+x+0.5,sy*256+y+0.5,32),id=dominant(c,u,v),idx=mapping[String(id)];
+ const {c,u,v}=at(g,sx*256+x+0.5,sy*256+y+0.5,32),id=(g.cmPerWowUnit??96)===96?dominant(c,u,v):scaledDominant(g,sx*256+x,sy*256+y),idx=mapping[String(id)];
  if(!Number.isInteger(idx)||idx<1||idx>255)throw Error("missing/invalid native texture index for FileDataID "+id);
  data[(y+1)*258+x+1]=idx;
  }return data;
@@ -178,12 +205,13 @@ function parseFlatLiquids(bytes,rootChunks,allowedTypes){
 function nativeWater(g,sx,sy,scale){
  const cells=new Uint8Array(128*128).fill(255),levels=[],index=new Map();
  for(let y=0;y<128;y++)for(let x=0;x<128;x++){
+ if(g.extentCm&&((sx*128+x+.5)*200>=g.extentCm[0]||(sy*128+y+.5)*200>=g.extentCm[1]))continue;
  const {c,u,v}=at(g,sx*128+x+.5,sy*128+y+.5,16);
  const bit=Math.min(7,Math.floor(v*8))*8+Math.min(7,Math.floor(u*8));
  let height=-Infinity;
  for(const layer of c.water||[])if(layer.mask[bit])height=Math.max(height,layer.height);
  if(!Number.isFinite(height))continue;
- const raw=Math.round(((height-g.minH)*96+1000)/scale);
+ const raw=Math.round(((height-g.minH)*(g.cmPerWowUnit??96)+1000)/scale);
  if(raw<0||raw>65535)throw Error("water height outside native WORD range");
  if(!index.has(raw)){if(levels.length>=255)throw Error("too many native water levels");index.set(raw,levels.length);levels.push(raw);}
  cells[y*128+x]=index.get(raw);
@@ -200,6 +228,13 @@ function waterAttributes(bytes,cells){
  if(d.getUint16(0,true)!==2634||d.getUint16(2,true)!==256||d.getUint16(4,true)!==256)throw Error("wrong attr.atr header");
  const out=new Uint8Array(bytes);
  for(let y=0;y<256;y++)for(let x=0;x<256;x++){const i=6+y*256+x;out[i]=(out[i]&~2)|(cells[(y>>1)*128+(x>>1)]===255?0:2);}
+ return out;
+}
+// Mark native 1 m attribute cells intersecting padded space as blocked; no invented water.
+function paddingAttributes(bytes,g,sx,sy){
+ if(g.cmPerWowUnit===96)return bytes;
+ const out=new Uint8Array(bytes);
+ for(let y=0;y<256;y++)for(let x=0;x<256;x++)if((sx*256+x+1)*100>g.extentCm[0]||(sy*256+y+1)*100>g.extentCm[1])out[6+y*256+x]=(out[6+y*256+x]&~2)|1;
  return out;
 }
 function blankMapSettings(countX,countY,textureSet,environment,scale,baseX=0,baseY=0){
@@ -278,6 +313,19 @@ function refreshLegacyTextureSet(text,all,entries,mapping,prefix){
  return {text:updated,scales,conflicts,changed};
 }
 
+function scaleTextureSet(text,cm){
+ if(cm===96)return text;
+ const lines=text.split(/\r?\n/);
+ for(let i=0;i<lines.length;i++)if(/^Start Texture\d{3}$/.test(lines[i].trim())){
+  let fields=0;
+  for(let j=i+1;j<lines.length&&fields<3;j++){
+   if(!lines[j].trim())continue;
+   if(fields>0){const value=Number(lines[j].trim())*96/cm;if(!Number.isFinite(value)||value<=0)throw Error("Invalid scaled UV");lines[j]=(lines[j].match(/^\s*/)[0]||"    ")+value.toFixed(9);}
+   fields++;
+  }
+ }
+ return lines.join("\r\n");
+}
 function waterRange(g,all){
  let lo=g.minH,hi=g.maxH;
  for(const c of all)for(const layer of c.water||[]){
@@ -447,7 +495,7 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(args[0]==="--self-test"){const result=selftest();log(result);return {selftest:result};}
  const inspect=args[0]==="--inspect";if(inspect)args.shift();
  const options={};
- for(let i=0;i<args.length;i+=2){if(!["--input","--template","--out","--textures","--wdt","--water-types","--bundle","--textureset-dir","--dds-dir","--environment","--environment-dir","--base-position","--ymir-root","--property-dir"].includes(args[i])||!args[i+1])throw Error("usage: node tools/metin2-map-convert.cjs --input RAW_DIR --template EMPTY_MAP --out NEW_MAP [--textures mapping.json --wdt map.wdt]");options[args[i]]=args[i+1];}
+ for(let i=0;i<args.length;i+=2){if(!["--input","--template","--out","--textures","--wdt","--water-types","--bundle","--textureset-dir","--dds-dir","--environment","--environment-dir","--base-position","--ymir-root","--property-dir","--world-scale"].includes(args[i])||!args[i+1])throw Error("usage: node tools/metin2-map-convert.cjs --input RAW_DIR --template EMPTY_MAP --out NEW_MAP [--textures mapping.json --wdt map.wdt]");options[args[i]]=args[i+1];}
  let bundle=null;
  if(options["--bundle"]){
  if(options["--input"]||options["--textures"]||options["--wdt"])throw Error("use --bundle OR explicit input/texture/WDT arguments");
@@ -456,9 +504,11 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(!inspect&&!options["--textureset-dir"])throw Error("--bundle conversion requires --textureset-dir (actual editor/client textureset directory)");
  if(!inspect&&!options["--dds-dir"]&&process.platform!=="win32")throw Error("specify --dds-dir for non-Windows conversion");
  }
- const input=options["--input"],template=options["--template"],out=options["--out"];
+ const input=options["--input"],template=options["--template"],out=options["--out"],cm=worldScale(options["--world-scale"]??96);
+ if(cm!==96&&(!bundle||template))throw Error('Variable world scale requires a template-free terrain bundle');
  const withModels=Boolean(options["--property-dir"]||options["--ymir-root"]);
  if(withModels&&(!options["--property-dir"]||!options["--ymir-root"]||!bundle||template||inspect||!bundle.objectInventory||!bundle.manifest.modelExport))throw Error("Native models require a model bundle, --ymir-root and --property-dir, without a template");
+ if(cm!==96&&withModels&&bundle.manifest.modelExport.objectScaling!=='instance')throw Error('Variable world scale requires a Native Instance Scaling model bundle');
  if(!input||(!inspect&&(!out||(!template&&!bundle))))throw Error("conversion requires output plus either a template or terrain bundle");
  if(!inspect&&!template&&Boolean(options["--environment"])!==Boolean(options["--environment-dir"]))throw Error("Specify both --environment and --environment-dir, or neither");
  if(template&&(options["--environment"]||options["--environment-dir"]||options["--base-position"]))throw Error("environment/base options are for template-free creation only");
@@ -477,13 +527,17 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(waterTypes.length||inspect)liquidSummary.push({tile:name,...parseFlatLiquids(rawBytes,root,waterTypes)});
  if(readTextures){const tex=parseTextures(fs.readFileSync(path.join(input,name.replace(/\.adt$/i,"_tex0.adt"))),big);for(const c of root)c.layers=tex[c.sourceIndex];}
  for(const c of root)all.push(c);}
- const g=makeGrid(all);
+ const g=makeGrid(all,cm);
  const uvRefresh=bundle&&!bundle.manifest.textureUVScales?refreshLegacyTextureSet(bundle.setText,all,bundle.manifest.dds,mapping,bundle.manifest.texturePrefix):null;
- const revisedName=uvRefresh?.changed?bundle.setName.replace(/\.txt$/i,"_uv_"+require("node:crypto").createHash("sha256").update(uvRefresh.text).digest("hex").slice(0,12)+".txt"):bundle?.setName;
+ const setText=bundle?scaleTextureSet(uvRefresh?.text??bundle.setText,cm):null;
+ const setChanged=bundle&&setText!==bundle.setText;
+ const effectiveUVScales=bundle?Object.fromEntries(Object.entries(uvRefresh?.scales??bundle.manifest.textureUVScales).map(([id,v])=>[id,v*96/cm])):undefined;
+ if(bundle)validateBundleTextureSet(setText,bundle.manifest.dds,mapping,bundle.manifest.texturePrefix);
+ const revisedName=setChanged?bundle.setName.replace(/\.txt$/i,"_uv_"+require("node:crypto").createHash("sha256").update(setText).digest("hex").slice(0,12)+".txt"):bundle?.setName;
  const effectiveTextureSet=bundle?"textureset\\"+revisedName:null;
  if(inspect){
  const ids=readTextures?[...new Set(all.flatMap(c=>c.layers.map(l=>l.id)))].sort((a,b)=>a-b):[];
- const result={source:files,mapSize:[g.countX,g.countY],sourceMinHeight:g.minH,sourceMaxHeight:g.maxH,holesFilled:g.holes,textureFileDataIDs:ids,liquidSummary,...(bundle?{texturePrefix:bundle.manifest.texturePrefix,textureUVScales:uvRefresh?.scales||bundle.manifest.textureUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,objectInventory:bundle.manifest.objectInventory||null,modelExport:bundle.manifest.modelExport||null}:{})};
+ const result={source:files,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],sourceMinHeight:g.minH,sourceMaxHeight:g.maxH,holesFilled:g.holes,textureFileDataIDs:ids,liquidSummary,...(bundle?{texturePrefix:bundle.manifest.texturePrefix,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,objectInventory:bundle.manifest.objectInventory||null,modelExport:bundle.manifest.modelExport||null}:{})};
  log(JSON.stringify(result,null,2));return result;}
  const output=path.resolve(out),source=template?path.resolve(template):null;
  if(fs.existsSync(output)||(source&&(output===source||output.startsWith(source+path.sep)||source.startsWith(output+path.sep))))throw Error("output must be a new directory outside template");
@@ -500,7 +554,7 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  }
  const originalMinH=g.minH,originalMaxH=g.maxH,range=waterRange(g,all);
  g.minH=range.lo;g.maxH=range.hi;
- const scale=Math.max(.5,Math.ceil(((g.maxH-g.minH)*96+1000)/65534*1000000)/1000000);
+ const scale=Math.max(.5,Math.ceil(((g.maxH-g.minH)*cm+1000)/65534*1000000)/1000000);
  if(options["--base-position"]&&!/^\d+,\d+$/.test(options["--base-position"]))throw Error("base position must be X,Y");
  const sector=(x,y)=>String(x*1000+y).padStart(6,"0");
  const ids=mapping?[...new Set(all.flatMap(c=>c.layers.map(l=>l.id)))].sort((a,b)=>a-b):[];
@@ -530,20 +584,21 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(mapping)fs.writeFileSync(path.join(dir,"tile.raw"),nativeTiles(g,x,y,mapping));
  const water=waterTypes.length?nativeWater(g,x,y,scale):null;
  if(water){fs.writeFileSync(path.join(dir,"water.wtr"),water.data);fs.writeFileSync(path.join(dir,"attr.atr"),waterAttributes(fs.readFileSync(path.join(dir,"attr.atr")),water.cells));}
+ if(cm!==96){const file=path.join(dir,'attr.atr');fs.writeFileSync(file,paddingAttributes(fs.readFileSync(file),g,x,y));}
  const area=path.join(dir,"AreaProperty.txt");if(fs.existsSync(area)){const s=fs.readFileSync(area,"utf8");fs.writeFileSync(area,s.replace(/^(\s*AreaName\s+).*$/mi,(_,prefix)=>prefix+JSON.stringify(sector(x,y))).replace(/^(\s*NumWater\s+)\d+/mi,(m,prefix)=>water?prefix+water.count:m));}
  }
- fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:originalMinH,sourceMaxHeight:originalMaxH,verticalOrigin:g.minH,cmPerWowUnit:96,zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,textureSet:effectiveTextureSet,textureUVScales:uvRefresh?.scales||bundle?.manifest.textureUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle?.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,liquidSummary,waterTypes,templateFree:!source,limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
+ fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:originalMinH,sourceMaxHeight:originalMaxH,verticalOrigin:g.minH,cmPerWowUnit:cm,...(cm!==96?{sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],paddingPolicy:'edge-clamped terrain; blocked painted attributes; no source objects or water'}:{}),zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,textureSet:effectiveTextureSet,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle?.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,liquidSummary,waterTypes,templateFree:!source,limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
  let plan=null;
  if(bundle?.objectInventory){
- plan=planObjectPositions(bundle.objectInventory,{sourceOrigin:[g.maxX,g.maxY],verticalOrigin:g.minH,mapSize:[g.countX,g.countY]});
+ plan=planObjectPositions(bundle.objectInventory,{sourceOrigin:[g.maxX,g.maxY],verticalOrigin:g.minH,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm});
  fs.writeFileSync(path.join(stage,"wow-object-positions.json"),JSON.stringify(plan,null,2));
  }
  if(bundle){
  const ddsDir=path.resolve(options["--dds-dir"]||bundle.manifest.texturePrefix),setsDir=path.resolve(options["--textureset-dir"]);
  for(const dir of [ddsDir,setsDir])if(dir===output||dir.startsWith(output+path.sep)||(source&&(dir===source||dir.startsWith(source+path.sep))))throw Error("asset directories must be outside template/output map");
  for(const file of bundle.files)installBundleFile(file.source,path.join(ddsDir,file.name),createdAssets);
- if(uvRefresh?.changed){
- const file=path.join(stage,".revised-textureset.txt");fs.writeFileSync(file,uvRefresh.text,{flag:"wx"});
+ if(setChanged){
+ const file=path.join(stage,".revised-textureset.txt");fs.writeFileSync(file,setText,{flag:"wx"});
  installBundleFile(file,path.join(setsDir,revisedName),createdAssets);fs.unlinkSync(file);
  }else installBundleFile(bundle.setFile,path.join(setsDir,revisedName),createdAssets);
  if(withModels)objectImport=importNativeObjects({fs,path,hash:v=>require("node:crypto").createHash("sha256").update(v).digest("hex"),bundleRoot:bundle.root,inventory:bundle.objectInventory,metadata:bundle.manifest.modelExport,plan,ymirRoot:options["--ymir-root"],propertyRoot:options["--property-dir"],ddsDir,stage,output,texturePrefix:bundle.manifest.texturePrefix,created:createdAssets,installFile:installBundleFile,progress,warn:log});
@@ -554,6 +609,6 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  const message="Created "+output+" ("+g.countX+"x"+g.countY+" sectors), "+g.holes+" chunks with filled holes. Rebuild derived data in WorldEditor.";
  log(message);
  if(!mapping)log("Height-only: template textures retained.");
- return {output,mapSize:[g.countX,g.countY],holesFilled:g.holes,message,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
+ return {output,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm,holesFilled:g.holes,message,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
 }
-module.exports={runConverter,selftest,readBundle,validateBundleTextureSet,chunks,parseRoot,parseTextures,makeGrid,at,nativeTiles};
+module.exports={runConverter,selftest,readBundle,validateBundleTextureSet,chunks,parseRoot,parseTextures,makeGrid,at,nativeTiles,nativeHeight,nativeWater,paddingAttributes,scaleTextureSet,worldScale};

@@ -50,10 +50,11 @@ function buildObjectInventory(parts){
 // Diagnostic position plan: raw ADT horizontal axes are converted exactly
 // as M2Renderer/WMORenderer do, then projected onto makeGrid's positive
 // local terrain axes. Do not treat this as the native AreaData convention.
-function planObjectPositions(inventory,{sourceOrigin,verticalOrigin,mapSize,cmPerWowUnit=96,zOffsetCm=1000}){
+function planObjectPositions(inventory,{sourceOrigin,verticalOrigin,mapSize,cmPerWowUnit=96,zOffsetCm=1000,sourceExtentCm=null}){
  if(inventory?.version!==1||!Array.isArray(inventory.placements)||!Array.isArray(inventory.unresolved)||!Array.isArray(inventory.conflicts))throw Error('Invalid source object inventory');
- if(!Array.isArray(sourceOrigin)||sourceOrigin.length!==2||!sourceOrigin.every(Number.isFinite)||!Number.isFinite(verticalOrigin)||!Array.isArray(mapSize)||mapSize.length!==2||!mapSize.every(n=>Number.isInteger(n)&&n>=1&&n<=256)||cmPerWowUnit!==96||zOffsetCm!==1000)throw Error('Invalid terrain origin for object plan');
- const base=51200/3,sectorCm=25600,extent=mapSize.map(n=>n*sectorCm);
+ if(!Array.isArray(sourceOrigin)||sourceOrigin.length!==2||!sourceOrigin.every(Number.isFinite)||!Number.isFinite(verticalOrigin)||!Array.isArray(mapSize)||mapSize.length!==2||!mapSize.every(n=>Number.isInteger(n)&&n>=1&&n<=256)||!Number.isInteger(cmPerWowUnit)||cmPerWowUnit<60||cmPerWowUnit>110||zOffsetCm!==1000)throw Error('Invalid terrain origin for object plan');
+ const base=51200/3,sectorCm=25600,extent=sourceExtentCm??mapSize.map(n=>n*sectorCm);
+ if(!Array.isArray(extent)||extent.length!==2||!extent.every((v,i)=>Number.isFinite(v)&&v>0&&v<=mapSize[i]*sectorCm))throw Error('Invalid source extent');
  const conflicted=new Set(inventory.conflicts.map(c=>c.key)),seen=new Set(),positions=[],outside=[],blocked=[];
  for(const p of inventory.placements){
   if(!['M2','WMO'].includes(p.type)||!uint(p.uniqueId,0xffffffff)||!uint(p.fileDataID,0xffffffff)||!p.fileDataID||!uint(p.scaleRaw,65535))throw Error('Invalid object inventory placement');
@@ -71,6 +72,6 @@ function planObjectPositions(inventory,{sourceOrigin,verticalOrigin,mapSize,cmPe
   if(x<0||y<0||x>=extent[0]||y>=extent[1]){outside.push(record);continue;}
   positions.push({...record,sector:[Math.floor(x/sectorCm),Math.floor(y/sectorCm)]});
  }
- return {version:1,readyForNativePlacement:false,coordinateSystem:'Positive map-local terrain X/Y and absolute converted Z, cm; not AreaData coordinates',sourceOrigin,verticalOrigin,mapSize,positions,outside,blocked,unresolvedCount:inventory.unresolved.length};
+ return {version:1,readyForNativePlacement:false,coordinateSystem:'Positive map-local terrain X/Y and absolute converted Z, cm; not AreaData coordinates',sourceOrigin,verticalOrigin,mapSize,...(cmPerWowUnit!==96?{cmPerWowUnit,sourceExtentCm:extent}:{}),positions,outside,blocked,unresolvedCount:inventory.unresolved.length};
 }
 module.exports={sourcePlacements,buildObjectInventory,planObjectPositions};

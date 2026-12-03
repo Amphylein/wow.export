@@ -159,3 +159,28 @@ test('terrain material capture verifies CASC source identity and keeps original 
   fs.writeFileSync(path.join(r.directory,'7.rgba'),'corrupt');assert.throws(()=>loadTerrainMaterials(f.bundle,r.directory),/hash mismatch/);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('scale 85 canonical bundle resamples geometry, placements, UV and padding without modifying bundle',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-world-scale-'));
+ try{
+  const f=fixture(root),args=['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir],models=['--ymir-root',f.ymir,'--property-dir',f.property];
+  const manifestFile=path.join(f.bundle,'terrain-bundle.json'),manifest=JSON.parse(fs.readFileSync(manifestFile,'utf8'));
+  assert.throws(()=>runConverter([...args,...models,'--world-scale','85','--out',path.join(f.ymir,'bad')]),/Native Instance Scaling/);
+  const expFile=path.join(f.bundle,'objects','model-export.json'),exp=JSON.parse(fs.readFileSync(expFile,'utf8')),a=exp.assets[0];
+  const old=path.join(f.bundle,'objects','models',a.folder),next=path.join(f.bundle,'objects','models','m2_17');fs.renameSync(old,next);
+  const oldStem=a.stem;a.stem='tree_17';a.folder='m2_17';a.key='M2:17';a.scale=96;a.scaleRaw=1024;
+  for(const ext of ['gr2','amphycol','collision.json'])fs.renameSync(path.join(next,oldStem+'.metin2.'+ext),path.join(next,a.stem+'.metin2.'+ext));
+  a.gr2=a.folder+'/'+a.stem+'.metin2.gr2';a.amphycol=a.folder+'/'+a.stem+'.metin2.amphycol';a.report=a.folder+'/'+a.stem+'.metin2.collision.json';a.dds=a.dds.map(e=>({...e,file:a.folder+'/'+path.basename(e.file)}));
+  const reportFile=path.join(f.bundle,'objects','models',a.report),report=JSON.parse(fs.readFileSync(reportFile,'utf8'));report.scale=96;fs.writeFileSync(reportFile,JSON.stringify(report));
+  exp.version=2;exp.objectScaling='instance';manifest.modelExport.objectScaling='instance';fs.writeFileSync(expFile,JSON.stringify(exp));fs.writeFileSync(manifestFile,JSON.stringify(manifest));
+  const sourceManifest=fs.readFileSync(manifestFile,'utf8'),inspect=runConverter(['--inspect','--bundle',f.bundle,'--world-scale','85']);
+  assert.deepEqual(inspect.mapSize,[2,2]);assert.equal(inspect.cmPerWowUnit,85);assert.ok(Math.abs(inspect.sourceExtentCm[0]-45333.3333333333)<1e-6);
+  const out=path.join(f.ymir,'map_85');runConverter([...args,...models,'--world-scale','85','--out',out]);
+  const obj=JSON.parse(fs.readFileSync(path.join(out,'wow-object-import.json'),'utf8')),area=fs.readFileSync(path.join(out,'000000','AreaData.txt'),'utf8');
+  assert.equal(obj.placed,1);assert.equal(obj.placements[0].scale,Math.fround(.5*85/96));assert.match(area,/8500\.000000 -8500\.000000 1425\.000000/);assert.match(area,/ObjectScaleVersion 1/);
+  const attr=fs.readFileSync(path.join(out,'001001','attr.atr'));assert.equal(attr[6],0);assert.equal(attr[6+65535]&1,1);
+  const setName=fs.readFileSync(path.join(out,'Setting.txt'),'utf8').match(/^TextureSet\s+textureset\\([^\r\n]+)$/m)[1].trim();assert.ok(fs.readFileSync(path.join(f.sets,setName),'utf8').includes((4*96/85).toFixed(9)));
+  assert.equal(fs.readFileSync(manifestFile,'utf8'),sourceManifest);assert.equal(fs.readFileSync(path.join(f.bundle,'textureset','old.txt'),'utf8'),f.oldSet);
+  const second=path.join(f.ymir,'map_96');runConverter([...args,...models,'--out',second]);assert.equal(JSON.parse(fs.readFileSync(path.join(second,'wow-object-import.json'),'utf8')).installed[0].crc,obj.installed[0].crc);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
