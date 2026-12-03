@@ -8,7 +8,18 @@ function assetExportProfile(config,env={}){
  if(config.metin2IncludeDoodads||config.metin2MirrorDDS)fail('disable WMO doodad baking and automatic DDS mirror for staged map export');
  if(!config.metin2TexturePrefix||String(config.metin2TexturePrefix).trim()!==String(config.metin2TexturePrefix).trim().replace(/\\/g,'/').replace(/\/+$/,''))fail('set an explicit game texture prefix with forward slashes and no trailing slash');
 }
-function modelJobs(inventory){
+// The per-placement scale is binary32, matching the native editor/compiler.
+function instanceScale(raw){
+ if(!Number.isInteger(raw)||raw<0||raw>65535)throw Error('Invalid map asset placement scale');
+ const scale=Math.fround(raw/1024);
+ return scale>=Math.fround(.01)&&scale<=100?scale:null;
+}
+function scalingMode(mode='baked'){
+ if(mode!=='baked'&&mode!=='instance')throw Error('Unknown object scaling mode');
+ return mode;
+}
+function modelJobs(inventory,mode='baked'){
+ mode=scalingMode(mode);
  if(inventory?.version!==1||!Array.isArray(inventory.assets))throw Error('Invalid map asset inventory');
  const jobs=new Map(),assets=new Map(),scales=new Map();
  for(const a of inventory.assets){
@@ -19,9 +30,9 @@ function modelJobs(inventory){
   for(const p of inventory.placements){
    const key=p.type+':'+p.fileDataID;
    if(!assets.has(key)||!Number.isInteger(p.scaleRaw)||p.scaleRaw<0||p.scaleRaw>65535)throw Error('Invalid map asset placement scale');
-   if(p.scaleRaw===0)continue;
+   if(p.scaleRaw===0||(mode==='instance'&&instanceScale(p.scaleRaw)===null))continue;
    if(!scales.has(key))scales.set(key,new Set());
-   scales.get(key).add(p.scaleRaw);
+   scales.get(key).add(mode==='instance'?1024:p.scaleRaw);
   }
  }else for(const key of assets.keys())scales.set(key,new Set([1024]));
  for(const [key,values] of scales){
@@ -44,8 +55,8 @@ function checkModelReport(job,report){
  if(report.collisionTriangles===0&&report.amphycolWritten)throw Error('Unexpected collision output');
  return report.collisionTriangles>0?'generated':'no-source-collision';
 }
-async function exportMapModels(inventory,{io,join,root,convert,hash=null,cancel=()=>{},progress=()=>{}}){
- const jobs=modelJobs(inventory),assets=[];
+async function exportMapModels(inventory,{io,join,root,convert,hash=null,cancel=()=>{},progress=()=>{},objectScaling='baked'}){
+ const jobs=modelJobs(inventory,objectScaling),assets=[];
  await io.mkdir(root);
  for(let i=0;i<jobs.length;i++){
   cancel();const j=jobs[i],dir=join(root,j.folder),stem=j.stem+'.metin2';
@@ -73,6 +84,6 @@ async function exportMapModels(inventory,{io,join,root,convert,hash=null,cancel=
    assets.push({...j,status:'failed',error:String(e.message||e).slice(0,1000)});
   }
  }
- return {version:1,scope:'per-bundle unique model IDs and source scale variants; original pivot; no native placement',readyForNativePlacement:false,assets,converted:assets.filter(a=>a.status==='converted').length,failed:assets.filter(a=>a.status==='failed').length};
+ return {version:1,...(objectScaling==='instance'?{objectScaling:'instance'}:{}),scope:objectScaling==='instance'?'per-bundle canonical model IDs; original pivot; placement scale retained in inventory':'per-bundle unique model IDs and source scale variants; original pivot; no native placement',readyForNativePlacement:false,assets,converted:assets.filter(a=>a.status==='converted').length,failed:assets.filter(a=>a.status==='failed').length};
 }
-module.exports={assetExportProfile,modelJobs,checkModelReport,exportMapModels};
+module.exports={assetExportProfile,modelJobs,checkModelReport,exportMapModels,instanceScale,scalingMode};

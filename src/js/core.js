@@ -310,6 +310,7 @@ const makeNewView = () => {
 			{ label: 'Export Metin2 Terrain + DDS', value: 'METIN2_TERRAIN' },
 			{ label: 'Export Metin2 Terrain + Object Inventory (experimental)', value: 'METIN2_OBJECT_INVENTORY' },
 			{ label: 'Export Metin2 Terrain + Native Models (experimental)', value: 'METIN2_OBJECT_MODELS' },
+			{ label: 'Export Metin2 Terrain + Native Instance Scaling (experimental)', value: 'METIN2_INSTANCE_MODELS' },
 			{ label: 'Export Heightmaps', value: 'HEIGHTMAPS' }
 		],
 		menuButtonTextureQuality: [

@@ -316,6 +316,7 @@ module.exports = {
 							<p>Water layers (verify source LiquidType IDs):</p>
 							<div v-for="liquid in mapCreatorLiquids" :key="liquid.id">ID {{liquid.id}}: {{liquid.flat}} flat, {{liquid.nonFlat}} sloped, {{liquid.invalidDimensions + liquid.empty}} other skipped</div>
 							<p v-if="!mapCreatorLiquids.length">No MH2O layers found.</p>
+							<p v-if="mapCreatorInspection.modelExport && mapCreatorInspection.modelExport.objectScaling === 'instance'">Native instance scaling: requires an object-scaling compatible WorldEditor/client and matching compiler. Do not open the resulting map in older builds.</p>
 							<p v-if="mapCreatorInspection.modelExport">Native models in bundle: {{mapCreatorInspection.modelExport.converted}} converted, {{mapCreatorInspection.modelExport.failed}} failed. Enable experimental installation below to place supported models.</p>
 						</div>
 						<label>Water IDs (blank = no water)</label>
@@ -731,8 +732,8 @@ module.exports = {
 				await this.export_selected_map_as_png();
 			else if (format === 'RAW')
 				await this.export_selected_map_as_raw();
-			else if (format === 'METIN2_TERRAIN' || format === 'METIN2_OBJECT_INVENTORY' || format === 'METIN2_OBJECT_MODELS')
-				await this.export_selected_map_as_metin2_terrain(format !== 'METIN2_TERRAIN', format === 'METIN2_OBJECT_MODELS');
+			else if (format === 'METIN2_TERRAIN' || format === 'METIN2_OBJECT_INVENTORY' || format === 'METIN2_OBJECT_MODELS' || format === 'METIN2_INSTANCE_MODELS')
+				await this.export_selected_map_as_metin2_terrain(format !== 'METIN2_TERRAIN', format === 'METIN2_OBJECT_MODELS' || format === 'METIN2_INSTANCE_MODELS', format === 'METIN2_INSTANCE_MODELS' ? 'instance' : 'baked');
 			else if (format === 'MINIMAP')
 				await this.export_selected_minimap_tiles();
 			else if (format === 'HEIGHTMAPS')
@@ -786,13 +787,13 @@ module.exports = {
 			helper.finish();
 		},
 
-		async export_selected_map_as_metin2_terrain(includeObjectInventory = false, includeModels = false) {
+		async export_selected_map_as_metin2_terrain(includeObjectInventory = false, includeModels = false, objectScaling = 'baked') {
 			const tiles = [...this.$core.view.mapViewerSelection];
 			const helper = new ExportHelper(1, 'Metin2 terrain bundle');
 			helper.start();
 			try {
 				const result = await exportTerrainBundle({
-					tiles, mapDir: selected_map_dir, includeObjectInventory,
+					tiles, mapDir: selected_map_dir, includeObjectInventory, objectScaling,
 					convertModel: includeModels ? async (job, out) => {
 						const data = await this.$core.view.casc.getFile(job.fileDataID);
 						if (job.type === 'M2') {

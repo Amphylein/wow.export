@@ -1,5 +1,5 @@
 'use strict';
-const {checkModelReport}=require('./Metin2MapAssets');
+const {checkModelReport,instanceScale,scalingMode}=require('./Metin2MapAssets');
 const {inspectDDS}=require('./Metin2DDSValidation');
 // Native R=A^-1*Rpreview*A, where preview uses swizzled [x,z,-y]
 // model vertices and the terrain importer flips viewer X to local X.
@@ -49,26 +49,37 @@ function assertReusablePropertyCRC(crc,catalog,reserved,file){
  if(catalog.duplicates.has(crc))throw Error('Ambiguous existing generated property CRC '+crc+': '+file);
  if(reserved.has(crc))throw Error('Reserved existing generated property CRC '+crc+': '+file);
 }
+function scaleToken(scale){
+ if(!Number.isFinite(scale)||scale!==Math.fround(scale)||scale<Math.fround(.01)||scale>100)throw Error('Invalid native instance scale');
+ const d=new DataView(new ArrayBuffer(4));d.setFloat32(0,scale,false);
+ return 'scale32='+d.getUint32(0,false).toString(16).padStart(8,'0');
+}
 function areaText(rows){
- const lines=['AreaDataFile',''];
+ const versioned=rows.some(p=>(p.scale??1)!==1);
+ const lines=['AreaDataFile',...(versioned?['ObjectScaleVersion 1']:[]),''];
  for(const [i,p] of rows.entries()){
   if(!p.position.every(n=>Number.isFinite(n)&&Math.abs(n)<=1e8)||!p.ypr.every(Number.isInteger)||!Number.isInteger(p.crc)||p.crc<=0||p.crc>0x7fffffff)throw Error('Invalid native AreaData record');
-  lines.push('Start Object'+String(i).padStart(3,'0'),'    '+p.position.map(v=>v.toFixed(6)).join(' '),'    '+p.crc,'    '+p.ypr.map(v=>v.toFixed(6)).join('#'),'    0.000000','End Object','');
+  const scale=p.scale??1;
+  const token=scaleToken(scale);
+  lines.push('Start Object'+String(i).padStart(3,'0'),'    '+p.position.map(v=>v.toFixed(6)).join(' '),'    '+p.crc,'    '+p.ypr.map(v=>v.toFixed(6)).join('#'),'    0.000000',...(scale!==1?['    '+token]:[]),'End Object','');
  }
  return lines.concat('ObjectCount '+rows.length,'').join('\r\n');
 }
-function buildPlacementRows(plan,assets){
+function buildPlacementRows(plan,assets,mode='baked'){
+ mode=scalingMode(mode);
  const rows=new Map(),skipped=[...plan.outside.map(p=>({uniqueId:p.uniqueId,type:p.type,reason:'Origin outside selected map'})),...plan.blocked.map(p=>({uniqueId:p.uniqueId,type:p.type,reason:p.reason}))],placed=[];
  for(const p of plan.positions){
-  const key=p.type+':'+p.fileDataID+(p.scaleRaw===1024?'':':'+p.scaleRaw),a=assets.get(key);
+  const scale=mode==='instance'?instanceScale(p.scaleRaw):1;
+  if(scale===null){skipped.push({type:p.type,uniqueId:p.uniqueId,reason:'Source scale outside native instance range',scaleRaw:p.scaleRaw});continue;}
+  const key=p.type+':'+p.fileDataID+(mode==='instance'||p.scaleRaw===1024?'':':'+p.scaleRaw),a=assets.get(key);
   if(!a){skipped.push({type:p.type,uniqueId:p.uniqueId,reason:p.scaleRaw===0?'Zero/ambiguous source scale':'No verified model for source scale',key});continue;}
   const [x,y,z]=p.mapLocalCm,pos=[Math.fround(x),Math.fround(-y),Math.fround(z)];
   const sector=[Math.floor(pos[0]/25600),Math.floor(-pos[1]/25600)];
   if(sector.some((n,i)=>n<0||n>=plan.mapSize[i])){skipped.push({type:p.type,uniqueId:p.uniqueId,reason:'Origin rounds outside native map'});continue;}
   const rot=nativeRotation(p.sourceRotation),name=String(sector[0]*1000+sector[1]).padStart(6,'0');
   if(!rows.has(name))rows.set(name,[]);
-  rows.get(name).push({position:pos,ypr:rot.ypr,crc:a.crc});
-  placed.push({type:p.type,uniqueId:p.uniqueId,key,sector,crc:a.crc,rotationErrorDegrees:rot.errorDegrees});
+  rows.get(name).push({position:pos,ypr:rot.ypr,crc:a.crc,...(mode==='instance'?{scale}:{})});
+  placed.push({type:p.type,uniqueId:p.uniqueId,key,sector,crc:a.crc,rotationErrorDegrees:rot.errorDegrees,...(mode==='instance'?{scaleRaw:p.scaleRaw,scale}:{})});
  }
  return {rows,placed,skipped};
 }
@@ -126,6 +137,8 @@ function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ym
  }
  const exportData=json(path.join(bundleRoot,'objects','model-export.json'));
  if(exportData.version!==1||!Array.isArray(exportData.assets)||exportData.assets.length>10000||exportData.converted!==metadata.converted||exportData.failed!==metadata.failed||exportData.assets.length!==metadata.converted+metadata.failed)throw Error('Invalid native model export manifest');
+ const mode=scalingMode(exportData.objectScaling===undefined?'baked':exportData.objectScaling);
+ if(mode!==scalingMode(metadata.objectScaling===undefined?'baked':metadata.objectScaling))throw Error('Model export scaling mode mismatch');
  const sourceAssets=new Set(inventory.assets.map(a=>a.type+':'+a.fileDataID));
  const sourceScales=new Set(inventory.placements.map(p=>p.type+':'+p.fileDataID+':'+p.scaleRaw));
  const modelFolder=path.join(bundleRoot,'objects','models'),assets=new Map(),seen=new Set(),bindings={},installed=[];
@@ -135,6 +148,7 @@ function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ym
   progress('Installing native models',i+1,exportData.assets.length);
   const raw=a.scaleRaw??1024,key=a.type+':'+a.fileDataID+(raw===1024?'':':'+raw),expectedFolder=a.type?.toLowerCase()+'_'+a.fileDataID+(raw===1024?'':'_s'+raw);
   if(!['M2','WMO'].includes(a.type)||!Number.isInteger(a.fileDataID)||a.fileDataID<=0||a.fileDataID>0xffffffff||!Number.isInteger(raw)||raw<1||raw>65535||!sourceAssets.has(a.type+':'+a.fileDataID)||(!sourceScales.has(a.type+':'+a.fileDataID+':'+raw)&&raw!==1024)||a.key!==key||a.folder!==expectedFolder||seen.has(key)||!/^[a-z0-9_-]{1,100}$/i.test(a.stem))throw Error('Invalid model asset identity');
+  if(mode==='instance'&&raw!==1024)throw Error('Native instance mode requires canonical unit-scale models');
   seen.add(key);
   if(a.status==='failed')continue;
   if(a.status!=='converted'||a.scale!==96*raw/1024)throw Error('Invalid native model status/scale');
@@ -178,15 +192,16 @@ function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ym
   copy(temp,propFile,hash(regular(temp)));
   assets.set(key,{crc});
   bindings[String(crc)]=col?{collision:path.relative(output,path.join(target,stem+'.amphycol')),basis:'render'}:{nonColliding:true,reason:'Verified exporter report has zero original selected collision triangles'};
+  if(mode==='instance')bindings[String(crc)].allowUniformScale=true;
   installed.push({key,crc,modelPath,property:propFile,collision,contentSha256:digest,sourceModelHashesVerified:a.gr2Sha256!==undefined&&a.amphycolSha256!==undefined});
  }
  if(exportData.assets.filter(a=>a.status==='converted').length!==metadata.converted)throw Error('Native model export count mismatch');
- const placement=buildPlacementRows(plan,assets),usedCrc=new Set(placement.placed.map(p=>String(p.crc)));
+ const placement=buildPlacementRows(plan,assets,mode),usedCrc=new Set(placement.placed.map(p=>String(p.crc)));
  for(const [name,rows] of placement.rows)fs.writeFileSync(path.join(stage,name,'AreaData.txt'),areaText(rows));
  fs.writeFileSync(path.join(stage,'amphy-editor-mode.txt'),'absolute-z-v1\n');
  fs.writeFileSync(path.join(stage,'collision-bindings.json'),JSON.stringify({version:1,attributePolicy:'3d-painted',assets:Object.fromEntries(Object.entries(bindings).filter(([k])=>usedCrc.has(k)))},null,2));
  fs.rmSync(propStage,{recursive:true});
- const result={version:1,experimental:true,duplicatePropertyCRCs,installed,placed:placement.placed.length,skipped:placement.skipped.length+plan.unresolvedCount,placements:placement.placed,skippedPlacements:placement.skipped,unresolvedSourceCount:plan.unresolvedCount,warning:'Native placement requires visual acceptance; integer-degree rotation approximation; no-source-collision models explicitly noncolliding. No compiled Jolt/server package.'};
+ const result={version:1,experimental:true,...(mode==='instance'?{objectScaling:'instance'}:{}),duplicatePropertyCRCs,installed,placed:placement.placed.length,skipped:placement.skipped.length+plan.unresolvedCount,placements:placement.placed,skippedPlacements:placement.skipped,unresolvedSourceCount:plan.unresolvedCount,warning:'Native placement requires visual acceptance; integer-degree rotation approximation; no-source-collision models explicitly noncolliding. No compiled Jolt/server package.'};
  fs.writeFileSync(path.join(stage,'wow-object-import.json'),JSON.stringify(result,null,2));
  return result;
 }

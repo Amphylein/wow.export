@@ -46,3 +46,16 @@ test('exact source scale variants are deduplicated and validated',()=>{
  assert.equal(checkModelReport(jobs[0],{...report(jobs[0]),scale:48}),'generated');
  assert.throws(()=>checkModelReport(jobs[0],report(jobs[0])),/transform/);
 });
+
+test('native instance jobs deduplicate scale variants and keep canonical 96 cm export',()=>{
+ const asset={type:'M2',fileDataID:17,sourceName:'tree.m2'};
+ const inventory={version:1,assets:[asset],placements:[0,1,512,1024,1536,2048,65535].map(scaleRaw=>({...asset,scaleRaw}))};
+ const jobs=modelJobs(inventory,'instance');
+ assert.equal(jobs.length,1);
+ assert.equal(jobs[0].key,'M2:17');
+ assert.equal(jobs[0].scaleRaw,1024);
+ assert.equal(jobs[0].scale,96);
+ assert.equal(modelJobs(inventory).length,6);
+ assert.equal(modelJobs({...inventory,placements:[{...asset,scaleRaw:1}]},'instance').length,0);
+ assert.throws(()=>modelJobs(inventory,'unknown'),/Unknown/);
+});

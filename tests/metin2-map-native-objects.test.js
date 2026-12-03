@@ -109,3 +109,19 @@ test('native installation publishes matching model, property, collision and plac
   assert.throws(()=>run('map_d'),/DDS/);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('instance placements reuse CRC and write exact scale32; baked maps stay unchanged',()=>{
+ const p={type:'M2',fileDataID:17,uniqueId:1,scaleRaw:1024,mapLocalCm:[100,100,1234],sourceRotation:[0,180,0]};
+ const plan={mapSize:[2,2],positions:[1024,512,1536,0,1].map((scaleRaw,i)=>({...p,uniqueId:i+1,scaleRaw})),outside:[],blocked:[]};
+ const out=buildPlacementRows(plan,new Map([['M2:17',{crc:2}]]),'instance');
+ assert.equal(out.placed.length,3);assert.equal(out.skipped.length,2);
+ assert.deepEqual(out.placed.map(v=>v.crc),[2,2,2]);
+ assert.deepEqual(out.placed.map(v=>v.scale),[1,.5,1.5]);
+ const text=areaText(out.rows.get('000000'));
+ assert.match(text,/^AreaDataFile\r\nObjectScaleVersion 1\r\n/);
+ assert.match(text,/scale32=3f000000/);assert.match(text,/scale32=3fc00000/);
+ assert.equal((text.match(/scale32=/g)||[]).length,2);
+ assert.doesNotMatch(areaText([out.rows.get('000000')[0]]),/ObjectScaleVersion|scale32=/);
+ const legacy=buildPlacementRows(plan,new Map([['M2:17:512',{crc:3}]]));
+ assert.equal(legacy.placed.length,1);assert.doesNotMatch(areaText(legacy.rows.get('000000')),/ObjectScaleVersion|scale32=/);
+});
