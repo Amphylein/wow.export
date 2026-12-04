@@ -7,6 +7,7 @@ import fs from 'node:fs/promises';
 import AdmZip from 'adm-zip';
 import zlib from 'node:zlib';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import util from 'node:util';
 import rcedit from 'rcedit';
 import crypto from 'node:crypto';
@@ -435,6 +436,18 @@ const deflateBuffer = util.promisify(zlib.deflate);
 
 			const cloneElapsed = (Date.now() - cloneStart) / 1000;
 			log.success('Cloned *%d* source files in *%ds*', files.length, cloneElapsed);
+		}
+
+		// Release workers execute outside the bundled UI. Fail the build if a
+		// transitive CommonJS dependency was omitted from the include mappings.
+		if (isBundle) {
+			const mapWorker = path.join(sourceTarget, 'js', 'workers', 'metin2-map-convert.js');
+			await fs.access(mapWorker);
+			const fromMapWorker = createRequire(mapWorker);
+			const converter = fromMapWorker('../3D/exporters/Metin2MapConvert.js');
+			if (typeof converter.runConverter !== 'function')
+				throw new Error('Packaged Metin2 map converter is incomplete');
+			log.success('Packaged Metin2 map worker dependencies verified');
 		}
 
 		// Grab the contents of the project manifest file.
