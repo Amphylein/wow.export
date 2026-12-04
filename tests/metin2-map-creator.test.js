@@ -37,3 +37,11 @@ test('world scale is passed to inspect and creation, invalid values rejected',()
  assert.ok(mapCreatorArgs({...form,worldScale:80},false,path).includes('80'));
  assert.throws(()=>mapCreatorArgs({...form,worldScale:0},true,path),/World scale/);
 });
+
+test('large authoring acknowledgement is explicit and only sent with models',()=>{
+ const f={...form,installModels:true,largeMapAuthoring:true,worldScale:85,ymirRoot:'D:/ymir work',propertyDir:'C:/WorldEditor/Property'};
+ const args=mapCreatorArgs(f,false,path);
+ assert.equal(args[args.indexOf('--large-map-authoring')+1],'yes');
+ assert.ok(!mapCreatorArgs(f,true,path).includes('--large-map-authoring'));
+ assert.ok(!mapCreatorArgs({...f,installModels:false},false,path).includes('--large-map-authoring'));
+});

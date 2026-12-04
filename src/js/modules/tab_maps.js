@@ -312,11 +312,16 @@ module.exports = {
 						<label>World scale (cm per WoW unit)</label>
 						<input type="number" min="60" max="110" step="1" v-model.number="mapCreator.worldScale" @input="mapCreatorInspection=null"/>
 						<p>96 = original import. Other scales require Native Instance Scaling for model placement. Re-inspect after changing scale.</p>
-						<input type="button" value="Inspect bundle" @click="run_map_creator(true)"/>
-						<input type="button" value="Capture original terrain materials (no models)" @click="capture_terrain_materials" :disabled="!mapCreator.bundle.trim()"/>
+						<div style="display:flex; flex-direction:column; gap:4px; min-width:0;">
+							<input type="button" value="Inspect bundle" @click="run_map_creator(true)" style="width:100%; min-width:0;"/>
+							<button type="button" @click="capture_terrain_materials" :disabled="!mapCreator.bundle.trim()" style="width:100%; white-space:normal; overflow-wrap:anywhere; height:auto;">Capture original terrain materials (no models)</button>
+						</div>
+						<p>Material capture is source-only; installing advanced sidecars into a map is separately limited by size and scale.</p>
 						<div v-if="mapCreatorInspection && mapCreatorInspectedBundle === mapCreator.bundle.trim()">
 							<p>{{ mapCreatorInspection.mapSize.join(' x ') }} sectors | Scale {{mapCreatorInspection.cmPerWowUnit}} | {{ mapCreatorInspection.textureFileDataIDs.length }} terrain textures</p>
-							<p v-if="mapCreatorInspection.cmPerWowUnit !== 96">Source extent: {{(mapCreatorInspection.sourceExtentCm[0]/100).toFixed(2)}} x {{(mapCreatorInspection.sourceExtentCm[1]/100).toFixed(2)}} m. Padding has blocked attributes. Advanced terrain sidecars currently require scale 96.</p>
+							<p v-if="mapCreatorInspection.cmPerWowUnit !== 96">Source extent: {{(mapCreatorInspection.sourceExtentCm[0]/100).toFixed(2)}} x {{(mapCreatorInspection.sourceExtentCm[1]/100).toFixed(2)}} m. Padding has blocked attributes.</p>
+							<p v-for="reason in mapCreatorInspection.capabilities.advancedTerrainReasons" :key="reason" style="overflow-wrap:anywhere;">{{reason}}</p>
+							<p v-if="mapCreatorInspection.capabilities.largeMapAuthoringRequired">Jolt/Playtest/server compiler limit: 64 sectors; this bundle has {{mapCreatorInspection.capabilities.sectors}}. Native model authoring is separate.</p>
 							<p v-if="mapCreatorInspection.legacyUVRefresh">Old bundle: corrected UV scale will be installed as a new TextureSet without re-export.</p>
 							<p v-if="mapCreatorInspection.textureUVConflicts.length">UV scale conflicts: {{mapCreatorInspection.textureUVConflicts.length}} (most frequent scale used).</p>
 							<p>Water layers (verify source LiquidType IDs):</p>
@@ -342,8 +347,10 @@ module.exports = {
 							<component :is="$components.FileField" v-model="mapCreator.environmentDir"></component>
 						</template>
 						<template v-if="mapCreatorInspection && mapCreatorInspection.modelExport && mapCreatorInspectedBundle === mapCreator.bundle.trim()">
-							<label class="ui-checkbox"><input type="checkbox" v-model="mapCreator.installModels"/><span>Install and place native models (experimental)</span></label>
+							<label class="ui-checkbox"><input type="checkbox" v-model="mapCreator.installModels" :disabled="!mapCreatorInspection.capabilities.modelImportSupported"/><span>Install and place native models (experimental)</span></label>
+							<p v-for="reason in mapCreatorInspection.capabilities.modelImportReasons" :key="reason">{{reason}}</p>
 							<template v-if="mapCreator.installModels">
+								<label v-if="mapCreatorInspection.capabilities.largeMapAuthoringRequired" class="ui-checkbox" style="align-items:flex-start;"><input type="checkbox" v-model="mapCreator.largeMapAuthoring"/><span style="white-space:normal;">Large map authoring only (no Jolt/Playtest/server compilation)</span></label>
 								<label>Ymir Work root</label>
 								<component :is="$components.FileField" v-model="mapCreator.ymirRoot"></component>
 								<label>WorldEditor Property directory</label>
@@ -351,7 +358,7 @@ module.exports = {
 								<p>Uses absolute Z, generates building properties and collision bindings. Unsupported placements are listed in the import report. Restart the editor after import.</p>
 							</template>
 						</template>
-						<input type="button" value="Create Metin2 map" :disabled="!mapCreatorInspection || mapCreatorInspectedBundle !== mapCreator.bundle.trim()" @click="run_map_creator(false)"/>
+						<input type="button" value="Create Metin2 map" :disabled="!mapCreatorCanCreate" @click="run_map_creator(false)"/>
 						<input v-if="mapCreatorOutput" type="button" value="Open generated map folder" @click="open_map_creator_output"/>
 					</fieldset>
 					<p style="white-space:pre-wrap; overflow-wrap:anywhere;">{{mapCreatorStatus}}</p>
@@ -416,10 +423,16 @@ module.exports = {
 	`,
 
 	data() {
-		return {mapCreatorOpen:false,mapCreator:{bundle:'',worldScale:96,mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'',waterTypes:'',installModels:false,ymirRoot:'D:/ymir work',propertyDir:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:''};
+		return {mapCreatorOpen:false,mapCreator:{bundle:'',worldScale:96,mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'',waterTypes:'',installModels:false,largeMapAuthoring:false,ymirRoot:'D:/ymir work',propertyDir:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:''};
 	},
 	computed: {
-		mapCreatorLiquids(){return waterSummary(this.mapCreatorInspection);}
+		mapCreatorLiquids(){return waterSummary(this.mapCreatorInspection);},
+		mapCreatorCanCreate(){
+			const inspection=this.mapCreatorInspection;
+			if(!inspection||this.mapCreatorInspectedBundle!==this.mapCreator.bundle.trim()||inspection.cmPerWowUnit!==Number(this.mapCreator.worldScale))return false;
+			const caps=inspection.capabilities;
+			return !this.mapCreator.installModels||(caps.modelImportSupported&&(!caps.largeMapAuthoringRequired||this.mapCreator.largeMapAuthoring));
+		}
 	},
 	methods: {
 		async capture_terrain_materials(){
@@ -442,15 +455,15 @@ module.exports = {
 			this.$core.view.isBusy++;
 			try{
 				this.mapCreatorStatus=inspect?'Inspecting bundle...':'Creating map...';
-				if(inspect){this.mapCreatorInspection=null;this.mapCreatorInspectedBundle='';}
-				else this.mapCreatorOutput='';
+				if(inspect){this.mapCreatorInspection=null;this.mapCreatorInspectedBundle='';this.mapCreator.largeMapAuthoring=false;}
+				else {if(!this.mapCreatorCanCreate)throw Error('Inspect the current bundle and confirm a supported import mode first');this.mapCreatorOutput='';}
 				const form={...this.mapCreator},args=mapCreatorArgs(form,inspect,path);
 				const src=process.platform==='darwin'?constants.INSTALL_PATH:path.join(constants.INSTALL_PATH,'src');
 				const result=await runMapWorker(Worker,path.join(src,'js','workers','metin2-map-convert.js'),args,p=>{this.mapCreatorStatus=p.label+' '+p.value+'/'+p.max;});
 				if(inspect){
 					this.mapCreatorInspection=result;this.mapCreatorInspectedBundle=form.bundle.trim();
 					this.mapCreator.dds=result.texturePrefix||this.mapCreator.dds;
-					if(!result.modelExport)this.mapCreator.installModels=false;
+					if(!result.capabilities.modelImportSupported)this.mapCreator.installModels=false;
 					this.mapCreatorStatus='Inspection complete. Choose verified water IDs and create a new map.';
 				}else{
 					this.mapCreatorOutput=result.output;this.mapCreatorStatus=result.message+(result.objectImport?`\nObjects: ${result.objectImport.placed} placed, ${result.objectImport.skipped} skipped. See wow-object-import.json. Restart WorldEditor.`:"");

@@ -1,6 +1,7 @@
 'use strict';
 const {checkModelReport,instanceScale,scalingMode}=require('./Metin2MapAssets');
 const {inspectDDS}=require('./Metin2DDSValidation');
+const {requireModelImport}=require('./Metin2MapCapabilities');
 // Native R=A^-1*Rpreview*A, where preview uses swizzled [x,z,-y]
 // model vertices and the terrain importer flips viewer X to local X.
 // The client atoi loader needs integer degrees and a decimal yaw suffix.
@@ -83,9 +84,11 @@ function buildPlacementRows(plan,assets,mode='baked'){
  }
  return {rows,placed,skipped};
 }
-function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ymirRoot,propertyRoot,ddsDir,stage,output,texturePrefix,created,installFile,progress=()=>{},warn=()=>{}}){
+function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ymirRoot,propertyRoot,ddsDir,stage,output,texturePrefix,created,installFile,progress=()=>{},warn=()=>{},largeMapAuthoring=false}){
  if(!metadata||metadata.path!=='objects/model-export.json')throw Error('Bundle contains no native model export');
- if(!inventory||plan.mapSize[0]*plan.mapSize[1]>64)throw Error('Native absolute-Z import supports up to 64 terrain sectors');
+ if(!inventory)throw Error('Native model import requires object inventory');
+ const capabilities=requireModelImport(plan.mapSize,plan.cmPerWowUnit??96,metadata,largeMapAuthoring);
+ const authoringOnly=!capabilities.joltSizeSupported;
  const same=(a,b)=>path.resolve(a).toLowerCase()===path.resolve(b).toLowerCase();
  const inside=(root,file)=>{const r=path.relative(root,file);return r===''||(!path.isAbsolute(r)&&r!=='..'&&!r.startsWith('..'+path.sep));};
  const plainDir=(dir,make=false)=>{
@@ -202,7 +205,7 @@ function importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ym
  fs.writeFileSync(path.join(stage,'amphy-editor-mode.txt'),'absolute-z-v1\n');
  fs.writeFileSync(path.join(stage,'collision-bindings.json'),JSON.stringify({version:1,attributePolicy:'3d-painted',assets:Object.fromEntries(Object.entries(bindings).filter(([k])=>usedCrc.has(k)))},null,2));
  fs.rmSync(propStage,{recursive:true});
- const result={version:1,experimental:true,...(mode==='instance'?{objectScaling:'instance'}:{}),duplicatePropertyCRCs,installed,placed:placement.placed.length,skipped:placement.skipped.length+plan.unresolvedCount,placements:placement.placed,skippedPlacements:placement.skipped,unresolvedSourceCount:plan.unresolvedCount,warning:'Native placement requires visual acceptance; integer-degree rotation approximation; no-source-collision models explicitly noncolliding. No compiled Jolt/server package.'};
+ const result={version:1,experimental:true,...(authoringOnly?{authoringOnly:true,compiledJoltSupported:false,sectorCount:capabilities.sectors}:{}),...(mode==='instance'?{objectScaling:'instance'}:{}),duplicatePropertyCRCs,installed,placed:placement.placed.length,skipped:placement.skipped.length+plan.unresolvedCount,placements:placement.placed,skippedPlacements:placement.skipped,unresolvedSourceCount:plan.unresolvedCount,warning:'Native placement requires visual acceptance; integer-degree rotation approximation; no-source-collision models explicitly noncolliding. No compiled Jolt/server package.'};
  fs.writeFileSync(path.join(stage,'wow-object-import.json'),JSON.stringify(result,null,2));
  return result;
 }

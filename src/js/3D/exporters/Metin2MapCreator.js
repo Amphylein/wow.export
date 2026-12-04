@@ -22,7 +22,10 @@ function mapCreatorArgs(form,inspect,path){
   if(!/^[a-z0-9_.-]+\.msenv$/i.test(environment))throw Error('Select an existing .msenv filename');
   args.push('--environment-dir',absolute(form.environmentDir,'environment'),'--environment',environment);
  }
- if(form.installModels)args.push('--ymir-root',absolute(form.ymirRoot,'Ymir Work'),'--property-dir',absolute(form.propertyDir,'Property'));
+ if(form.installModels){
+  args.push('--ymir-root',absolute(form.ymirRoot,'Ymir Work'),'--property-dir',absolute(form.propertyDir,'Property'));
+  if(form.largeMapAuthoring===true)args.push('--large-map-authoring','yes');
+ }
  if(String(form.dds||'').trim())args.push('--dds-dir',absolute(form.dds,'DDS'));
  return args;
 }

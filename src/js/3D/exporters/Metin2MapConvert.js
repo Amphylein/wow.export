@@ -1,4 +1,5 @@
 "use strict";
+const {mapCapabilities,requireModelImport}=require("./Metin2MapCapabilities");
 // Native Metin2 terrain MVP, modern split ADT v18; no external dependencies.
 function chunks(bytes,start=0,end=bytes.byteLength){
  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength), out=[];
@@ -519,7 +520,7 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(args[0]==="--self-test"){const result=selftest();log(result);return {selftest:result};}
  const inspect=args[0]==="--inspect";if(inspect)args.shift();
  const options={};
- for(let i=0;i<args.length;i+=2){if(!["--input","--template","--out","--textures","--wdt","--water-types","--bundle","--textureset-dir","--dds-dir","--environment","--environment-dir","--base-position","--ymir-root","--property-dir","--world-scale"].includes(args[i])||!args[i+1])throw Error("usage: node tools/metin2-map-convert.cjs --input RAW_DIR --template EMPTY_MAP --out NEW_MAP [--textures mapping.json --wdt map.wdt]");options[args[i]]=args[i+1];}
+ for(let i=0;i<args.length;i+=2){if(!["--input","--template","--out","--textures","--wdt","--water-types","--bundle","--textureset-dir","--dds-dir","--environment","--environment-dir","--base-position","--ymir-root","--property-dir","--world-scale","--large-map-authoring"].includes(args[i])||!args[i+1])throw Error("usage: node tools/metin2-map-convert.cjs --input RAW_DIR --template EMPTY_MAP --out NEW_MAP [--textures mapping.json --wdt map.wdt]");options[args[i]]=args[i+1];}
  let bundle=null;
  if(options["--bundle"]){
  if(options["--input"]||options["--textures"]||options["--wdt"])throw Error("use --bundle OR explicit input/texture/WDT arguments");
@@ -531,6 +532,8 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  const input=options["--input"],template=options["--template"],out=options["--out"],cm=worldScale(options["--world-scale"]??96);
  if(cm!==96&&(!bundle||template))throw Error('Variable world scale requires a template-free terrain bundle');
  const withModels=Boolean(options["--property-dir"]||options["--ymir-root"]);
+ const largeMapAuthoring=options["--large-map-authoring"]==="yes";
+ if(options["--large-map-authoring"]!==undefined&&(!largeMapAuthoring||inspect||!withModels))throw Error("--large-map-authoring yes requires native model installation, not inspection");
  if(withModels&&(!options["--property-dir"]||!options["--ymir-root"]||!bundle||template||inspect||!bundle.objectInventory||!bundle.manifest.modelExport))throw Error("Native models require a model bundle, --ymir-root and --property-dir, without a template");
  if(cm!==96&&withModels&&bundle.manifest.modelExport.objectScaling!=='instance')throw Error('Variable world scale requires a Native Instance Scaling model bundle');
  if(!input||(!inspect&&(!out||(!template&&!bundle))))throw Error("conversion requires output plus either a template or terrain bundle");
@@ -552,6 +555,9 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(readTextures){const tex=parseTextures(fs.readFileSync(path.join(input,name.replace(/\.adt$/i,"_tex0.adt"))),big);for(const c of root)c.layers=tex[c.sourceIndex];}
  for(const c of root)all.push(c);}
  const g=makeGrid(all,cm);
+ const capabilities=mapCapabilities([g.countX,g.countY],cm,bundle?.manifest.modelExport);
+ if(withModels)requireModelImport([g.countX,g.countY],cm,bundle.manifest.modelExport,largeMapAuthoring);
+ const authoringOnly=withModels&&!capabilities.joltSizeSupported;
  const uvRefresh=bundle&&!bundle.manifest.textureUVScales?refreshLegacyTextureSet(bundle.setText,all,bundle.manifest.dds,mapping,bundle.manifest.texturePrefix):null;
  const setText=bundle?scaleTextureSet(uvRefresh?.text??bundle.setText,cm):null;
  const setChanged=bundle&&setText!==bundle.setText;
@@ -561,7 +567,7 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  const effectiveTextureSet=bundle?"textureset\\"+revisedName:null;
  if(inspect){
  const ids=readTextures?[...new Set(all.flatMap(c=>c.layers.map(l=>l.id)))].sort((a,b)=>a-b):[];
- const result={source:files,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],sourceMinHeight:g.minH,sourceMaxHeight:g.maxH,holesFilled:g.holes,textureFileDataIDs:ids,liquidSummary,...(bundle?{texturePrefix:bundle.manifest.texturePrefix,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,objectInventory:bundle.manifest.objectInventory||null,modelExport:bundle.manifest.modelExport||null}:{})};
+ const result={source:files,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,capabilities,sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],sourceMinHeight:g.minH,sourceMaxHeight:g.maxH,holesFilled:g.holes,textureFileDataIDs:ids,liquidSummary,...(bundle?{texturePrefix:bundle.manifest.texturePrefix,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,objectInventory:bundle.manifest.objectInventory||null,modelExport:bundle.manifest.modelExport||null}:{})};
  log(JSON.stringify(result,null,2));return result;}
  const output=path.resolve(out),source=template?path.resolve(template):null;
  if(fs.existsSync(output)||(source&&(output===source||output.startsWith(source+path.sep)||source.startsWith(output+path.sep))))throw Error("output must be a new directory outside template");
@@ -611,7 +617,7 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(cm!==96){const file=path.join(dir,'attr.atr');fs.writeFileSync(file,paddingAttributes(fs.readFileSync(file),g,x,y));}
  const area=path.join(dir,"AreaProperty.txt");if(fs.existsSync(area)){const s=fs.readFileSync(area,"utf8");fs.writeFileSync(area,s.replace(/^(\s*AreaName\s+).*$/mi,(_,prefix)=>prefix+JSON.stringify(sector(x,y))).replace(/^(\s*NumWater\s+)\d+/mi,(m,prefix)=>water?prefix+water.count:m));}
  }
- fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:originalMinH,sourceMaxHeight:originalMaxH,verticalOrigin:g.minH,cmPerWowUnit:cm,...(cm!==96?{sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],paddingPolicy:'edge-clamped terrain; blocked painted attributes; no source objects or water'}:{}),zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,textureSet:effectiveTextureSet,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle?.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,liquidSummary,waterTypes,templateFree:!source,limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
+ fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:originalMinH,sourceMaxHeight:originalMaxH,verticalOrigin:g.minH,cmPerWowUnit:cm,...(cm!==96?{sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],paddingPolicy:'edge-clamped terrain; blocked painted attributes; no source objects or water'}:{}),zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,textureSet:effectiveTextureSet,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle?.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,liquidSummary,waterTypes,templateFree:!source,...(authoringOnly?{authoringOnly:true,compiledJoltSupported:false,authoringReason:"Map exceeds current 64-sector Jolt compiler limit"}:{}),limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
  let plan=null;
  if(bundle?.objectInventory){
  plan=planObjectPositions(bundle.objectInventory,{sourceOrigin:[g.maxX,g.maxY],verticalOrigin:g.minH,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm});
@@ -625,14 +631,14 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  const file=path.join(stage,".revised-textureset.txt");fs.writeFileSync(file,setText,{flag:"wx"});
  installBundleFile(file,path.join(setsDir,revisedName),createdAssets);fs.unlinkSync(file);
  }else installBundleFile(bundle.setFile,path.join(setsDir,revisedName),createdAssets);
- if(withModels)objectImport=importNativeObjects({fs,path,hash:v=>require("node:crypto").createHash("sha256").update(v).digest("hex"),bundleRoot:bundle.root,inventory:bundle.objectInventory,metadata:bundle.manifest.modelExport,plan,ymirRoot:options["--ymir-root"],propertyRoot:options["--property-dir"],ddsDir,stage,output,texturePrefix:bundle.manifest.texturePrefix,created:createdAssets,installFile:installBundleFile,progress,warn:log});
+ if(withModels)objectImport=importNativeObjects({fs,path,hash:v=>require("node:crypto").createHash("sha256").update(v).digest("hex"),bundleRoot:bundle.root,inventory:bundle.objectInventory,metadata:bundle.manifest.modelExport,plan,ymirRoot:options["--ymir-root"],propertyRoot:options["--property-dir"],ddsDir,stage,output,texturePrefix:bundle.manifest.texturePrefix,created:createdAssets,installFile:installBundleFile,progress,warn:log,largeMapAuthoring});
  }
  if(fs.existsSync(output))throw Error("output already exists");
  fs.renameSync(stage,output);
  }catch(e){for(const dest of createdAssets.reverse())try{fs.unlinkSync(dest);}catch{}fs.rmSync(stage,{recursive:true,force:true});throw e;}
- const message="Created "+output+" ("+g.countX+"x"+g.countY+" sectors), "+g.holes+" chunks with filled holes. Rebuild derived data in WorldEditor.";
+ const message="Created "+output+" ("+g.countX+"x"+g.countY+" sectors), "+g.holes+" chunks with filled holes. "+(authoringOnly?"AUTHORING ONLY: absolute-Z objects installed; Jolt/Playtest/server compilation not supported at this size. Open only in compatible WorldEditor for visual review.":"Rebuild derived data in WorldEditor.");
  log(message);
  if(!mapping)log("Height-only: template textures retained.");
- return {output,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm,holesFilled:g.holes,message,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
+ return {output,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm,holesFilled:g.holes,message,authoringOnly,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
 }
 module.exports={runConverter,selftest,readBundle,validateBundleTextureSet,chunks,parseRoot,parseTextures,makeGrid,at,nativeTiles,nativeHeight,nativeWater,paddingAttributes,scaleTextureSet,worldScale};

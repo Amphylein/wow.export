@@ -832,3 +832,24 @@ Map Creator: set World scale 60–110 integer cm/WoW unit, inspect again, create
 ## Recommended export settings
 
 Maps: click **Recommended Metin2 map settings** to select Native Instance Scaling and activate the canonical static map configuration. Settings > Metin2 Static Asset Export > Recommended Metin2 export settings also offers terrain-only and legacy baked profiles. Models has a separate quick selector for static M2/WMO, selected WMO doodads, experimental FX, rig, ambient WMO and elevator profiles. These are deterministic patches, not a reset; tool paths, output directory and saved profiles survive. They protect existing files, use original pivot, native GR2/AMPHYCOL and BC3 DDS; the map profile disables previews, moving rigs/platforms, baked WMO doodads and automatic DDS mirroring. Map Creator controls world scale separately. Check tool paths and verify a small export before large runs; inspect model-export.json for failed conversions. Native map placement supports at most 64 sectors and a rectangular selection, not an entire continent. WMO internal doodad sets, moving platforms and unsupported source assets are not automatically reconstructed by the static map pipeline. Advanced material pack capture is a separate step, with scale 96 currently required for sidecars.
+
+
+## Large map authoring — explicit experimental import
+
+An existing Native Instance Scaling terrain/model bundle can be converted at
+85 cm/WoW unit, even if its native sector count exceeds 64. Inspect it again,
+enable Install and place native models, and explicitly check Large map authoring
+only. The equivalent CLI option is `--large-map-authoring yes` with native
+model installation arguments. Up to 256 total sectors, at most 64 per axis,
+are allowed for this authoring-only mode. This is an experimental import budget,
+not an accepted runtime capacity. It retains absolute-Z AreaData and matching
+collision bindings, versioned instance scales, original assets and exclusive
+publication. Both reports record authoringOnly and compiledJoltSupported=false.
+The current native WorldEditor compiler and Jolt playtest remain limited to 64
+sectors; do not compile or deploy a large map yet. No runtime gate is bypassed.
+Advanced splat/material installation independently requires 96 and <=64
+sectors; raw material capture is source-only and does not install sidecars.
+For scale 85 use existing dominant native TextureSet rendering. A baked bundle
+requires scale 96; no silent model conversion or transform change. Native GUI,
+large-map resource usage and full runtime acceptance remain open. No source
+re-export is necessary for compatible existing bundles.

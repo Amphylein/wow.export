@@ -79,11 +79,12 @@ for(const mode of ['baked','instance'])test(mode+' native installation publishes
   write(path.join(dir,texture.file),dds);write(path.join(dir,stem+'.gr2'),'synthetic GR2 fixture');write(path.join(dir,stem+'.amphycol'),'AMPHYCOLsynthetic collision fixture');
   asset.gr2Sha256=hash(fs.readFileSync(path.join(dir,stem+'.gr2')));asset.amphycolSha256=hash(fs.readFileSync(path.join(dir,stem+'.amphycol')));
   write(path.join(dir,stem+'.collision.json'),JSON.stringify(report));write(path.join(bundleRoot,'objects','model-export.json'),JSON.stringify({version:native?2:1,...(native?{objectScaling:'instance'}:{}),converted:1,failed:0,assets:[asset]}));
-  function run(name){
+  function run(name,large=false,allow=false){
    const stage=path.join(root,name+'-stage'),output=path.join(ymirRoot,name),created=[];
    mkdir(path.join(stage,'001000'));
+   const activePlan=large?{...plan,mapSize:[13,9],cmPerWowUnit:native?85:96}:plan;
    try{
-    const result=importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan,ymirRoot,propertyRoot,ddsDir,stage,output,texturePrefix:prefix,created,installFile});
+    const result=importNativeObjects({fs,path,hash,bundleRoot,inventory,metadata,plan:activePlan,ymirRoot,propertyRoot,ddsDir,stage,output,texturePrefix:prefix,created,installFile,largeMapAuthoring:allow});
     return {stage,output,created,result};
    }catch(e){for(const dest of created.reverse())fs.unlinkSync(dest);throw e;}
   }
@@ -104,6 +105,12 @@ for(const mode of ['baked','instance'])test(mode+' native installation publishes
   assert.equal(bindings.assets[crc].allowUniformScale,native?true:undefined);
   if(native){delete metadata.objectScaling;assert.throws(()=>run('map_wrong_mode'),/scaling mode mismatch/);metadata.objectScaling='instance';}
   assert.equal(fs.readFileSync(path.resolve(first.output,bindings.assets[crc].collision),'utf8'),'AMPHYCOLsynthetic collision fixture');
+  assert.throws(()=>run('map_large_refused',true),/Large map authoring/);
+  const large=run('map_large',true,true);
+  assert.equal(large.result.authoringOnly,true);assert.equal(large.result.compiledJoltSupported,false);
+  assert.equal(large.result.placed,native?2:1);assert.equal(large.created.length,0);
+  assert.equal(fs.readFileSync(path.join(large.stage,'amphy-editor-mode.txt'),'utf8'),'absolute-z-v1\n');
+  if(native)assert.equal(large.result.placements[0].scale,Math.fround(.5*85/96));
   const second=run('map_b');assert.equal(second.created.length,0);assert.equal(second.result.installed[0].crc,crc);
   const ambiguous=path.join(propertyRoot,'duplicate_generated.prb');write(ambiguous,fs.readFileSync(first.result.installed[0].property));
   assert.throws(()=>run('map_ambiguous'),/Ambiguous existing generated property CRC/);fs.unlinkSync(ambiguous);
