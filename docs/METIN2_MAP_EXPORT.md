@@ -853,3 +853,19 @@ For scale 85 use existing dominant native TextureSet rendering. A baked bundle
 requires scale 96; no silent model conversion or transform change. Native GUI,
 large-map resource usage and full runtime acceptance remain open. No source
 re-export is necessary for compatible existing bundles.
+
+
+## Recovery after a completed export cannot be renamed (Windows)
+
+Final bundle publication retries EPERM/EBUSY/EACCES with bounded backoff
+(7 attempts, 15.75 seconds total delay). If publication still fails, the
+completed .terrain-stage-* directory and published texture references are
+preserved. The error reports the recovery directory and the intended final
+path. Close programs holding handles, check the intended destination does
+not exist, then rename the recovery directory to that exact destination.
+Do not overwrite a different bundle, change the final label (TextureSet uses
+it), or assume every arbitrary .terrain-stage-* directory is complete.
+Inspect the manifest, model report, and importer validation before use.
+Failures before completion retain the old rollback behavior. This is final
+publication recovery only, not a persistent model-job resume/cache feature;
+previously deleted stage directories cannot be recovered by this patch.

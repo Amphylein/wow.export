@@ -60,8 +60,26 @@ function usedTextureIDs(adt,ids,counts){
  }
  if(ids.size>255)throw Error('Selection uses over 255 terrain textures; export a smaller region');
 }
+// A Windows sharing violation can be transient. Never discard a complete
+// bundle solely because the final rename failed. Retry only bounded errors,
+// checking the unique destination on each attempt (including symlinks).
+async function publishCompletedBundle(stage,final,{io=fs,wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),cancel=()=>{}}={}){
+ const delays=[250,500,1000,2000,4000,8000];
+ for(let attempt=0;;attempt++){
+  cancel();
+  let exists=false;
+  try{await io.lstat(final);exists=true;}catch(e){if(e.code!=='ENOENT')throw e;}
+  if(exists){const e=Error('Export destination already exists; not overwritten: '+final);e.code='EEXIST';throw e;}
+  try{await io.rename(stage,final);return;}
+  catch(e){
+   if(!['EPERM','EBUSY','EACCES'].includes(e.code)||attempt>=delays.length)throw e;
+   await wait(delays[attempt]);
+  }
+ }
+}
+
 // Dependency injection keeps CASC/BLP and NW.js out of synthetic tests.
-async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,includeObjectInventory=false,convertModel=null,objectScaling='baked',cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex}){
+async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,includeObjectInventory=false,convertModel=null,objectScaling='baked',cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex,publishBundle=publishCompletedBundle}){
  const sorted=selection(tiles);
  if(convertModel){if(!includeObjectInventory)throw Error("Model export requires object inventory");assetExportProfile(config,process.env); }
  if(!/^[a-z0-9_-]+$/i.test(mapDir))throw Error('Invalid map directory');
@@ -73,6 +91,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
  const label='wow_'+mapDir.toLowerCase()+'_'+crypto.createHash('sha256').update(sorted.join(',')).digest('hex').slice(0,10)+'_'+crypto.randomBytes(4).toString('hex');
  const final=path.join(outputRoot,label),stage=await fs.mkdtemp(path.join(outputRoot,'.terrain-stage-')),created=[];
  const raw=path.join(stage,'raw'),dds=path.join(stage,'dds'),work=path.join(stage,'work'),sets=path.join(stage,'textureset');
+ let completed=false;
  try{
   for(const dir of [raw,dds,work,sets])await fs.mkdir(dir);
   cancel();const wdtData=await casc.getFileByName(base+'.wdt');
@@ -126,11 +145,21 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   await fs.writeFile(path.join(stage,'texture-map.json'),JSON.stringify(set.mapping,null,2)+'\n',{flag:'wx'});
   await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,...(inventory?{objectInventory:{path:'objects/inventory.json',assetCount:inventory.assets.length,placementCount:inventory.placements.length,unresolved:inventory.unresolved.length,conflicts:inventory.conflicts.length}}:{}),...(modelExport?{modelExport:{path:'objects/model-export.json',converted:modelExport.converted,failed:modelExport.failed,...(modelExport.objectScaling?{objectScaling:modelExport.objectScaling}:{})}}:{}),limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No native object placement or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
   await fs.rm(work,{recursive:true,force:true});
-  cancel();await fs.rename(stage,final);
+  // All bundle data and reports are written; keep the stage AND the
+  // published texture references if final publication fails or is cancelled.
+  completed=true;
+  progress('Publishing completed terrain bundle',0,1);
+  await publishBundle(stage,final,{cancel});
   return {directory:final,textureCount:ordered.length,textureSet:textureSetPath,...(modelExport?{modelExport:{converted:modelExport.converted,failed:modelExport.failed}}:{})};
  }catch(e){
+  if(completed){
+   const recovery=new Error('Completed bundle preserved after publication failure ('+(e.code||'ERROR')+'): '+e.message+'; recovery folder: '+stage+'; intended destination: '+final+'. Close processes holding the folder and retry the rename to the intended destination without overwriting existing data.',{cause:e});
+   recovery.code=e.code||'BUNDLE_PUBLICATION_FAILED';
+   recovery.recoveryDirectory=stage;recovery.intendedDestination=final;
+   throw recovery;
+  }
   for(const file of created.reverse())await fs.unlink(file).catch(()=>{});
   await fs.rm(stage,{recursive:true,force:true});throw e;
  }
 }
-module.exports={selection,textureSet,usedTextureIDs,nativeUVScale,textureScalePlan,exportTerrainBundle};
+module.exports={selection,textureSet,usedTextureIDs,nativeUVScale,textureScalePlan,exportTerrainBundle,publishCompletedBundle};

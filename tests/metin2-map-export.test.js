@@ -80,3 +80,58 @@ test('native UV frequency matches WoW preview and reports per-ID conflicts',()=>
  const tie=new Map();tie.set(17,new Map([[8,1],[4,1]]));
  assert.equal(textureScalePlan(tie).scales.get(17),4);
 });
+
+const {publishCompletedBundle}=require('../src/js/3D/exporters/Metin2MapExport');
+const err=code=>Object.assign(Error(code),{code});
+test('completed publication retries transient Windows errors with bounded backoff',async()=>{
+ const waits=[];let calls=0,checks=0;
+ const io={lstat:async()=>{checks++;throw err('ENOENT');},rename:async()=>{calls++;if(calls<=3)throw err(['EPERM','EBUSY','EACCES'][calls-1]);}};
+ await publishCompletedBundle('stage','final',{io,wait:async ms=>waits.push(ms)});
+ assert.equal(calls,4);assert.equal(checks,4);assert.deepEqual(waits,[250,500,1000]);
+});
+test('persistent lock stops after seven attempts; permanent errors do not retry',async()=>{
+ let calls=0;const waits=[];
+ const io={lstat:async()=>{throw err('ENOENT');},rename:async()=>{calls++;throw err('EPERM');}};
+ await assert.rejects(publishCompletedBundle('stage','final',{io,wait:async ms=>waits.push(ms)}),{code:'EPERM'});
+ assert.equal(calls,7);assert.deepEqual(waits,[250,500,1000,2000,4000,8000]);
+ calls=0;io.rename=async()=>{calls++;throw err('EXDEV');};
+ await assert.rejects(publishCompletedBundle('stage','final',{io,wait:async()=>{throw Error('must not wait');}}),{code:'EXDEV'});
+ assert.equal(calls,1);
+});
+test('destination appearing between retries is never overwritten',async()=>{
+ let checks=0,calls=0;
+ const io={lstat:async()=>{if(++checks===1)throw err('ENOENT');return {};},rename:async()=>{calls++;throw err('EPERM');}};
+ await assert.rejects(publishCompletedBundle('stage','final',{io,wait:async()=>{}}),{code:'EEXIST'});
+ assert.equal(checks,2);assert.equal(calls,1);
+});
+test('failed final publication preserves complete bundle and external texture files for recovery',async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'wow-terrain-recovery-'));
+ try{
+  const {options,reads}=fixture(root);
+  const external=path.join(root,'published-texture.dds');
+  options.mirror=async(files,work,dds,cfg,created)=>{await fs.writeFile(external,'mirrored');created.push(external);return {enabled:true};};
+  let stage,final;
+  options.publishBundle=async(s,f)=>{stage=s;final=f;throw err('EPERM');};
+  await assert.rejects(exportTerrainBundle(options),e=>e.code==='EPERM'&&e.recoveryDirectory===stage&&e.intendedDestination===final&&e.message.includes(stage)&&e.message.includes(final));
+  assert.deepEqual(reads,[101,102,103,104,123]);
+  const manifest=JSON.parse(await fs.readFile(path.join(stage,'terrain-bundle.json'),'utf8'));
+  assert.equal(manifest.mapDir,'Kalimdor');
+  assert.equal(await fs.readFile(path.join(stage,'dds','grass_123.dds'),'utf8'),'fake-dds');
+  assert.equal(await fs.readFile(external,'utf8'),'mirrored');
+  assert.equal((await fs.readdir(path.join(stage,'raw'))).length,5);
+  await assert.rejects(fs.lstat(final),{code:'ENOENT'});
+  await publishCompletedBundle(stage,final);
+  assert.equal(await fs.readFile(path.join(final,'dds','grass_123.dds'),'utf8'),'fake-dds');
+  assert.equal(await fs.readFile(external,'utf8'),'mirrored');
+ }finally{await fs.rm(root,{recursive:true,force:true});}
+});
+test('failed final publication with existing destination preserves both directories',async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'wow-terrain-conflict-'));
+ try{
+  const {options}=fixture(root);let stage,final;
+  options.publishBundle=async(s,f)=>{stage=s;final=f;await fs.mkdir(f);await fs.writeFile(path.join(f,'sentinel'),'existing');await publishCompletedBundle(s,f);};
+  await assert.rejects(exportTerrainBundle(options),{code:'EEXIST'});
+  assert.equal(await fs.readFile(path.join(final,'sentinel'),'utf8'),'existing');
+  assert.equal(JSON.parse(await fs.readFile(path.join(stage,'terrain-bundle.json'),'utf8')).version,1);
+ }finally{await fs.rm(root,{recursive:true,force:true});}
+});
