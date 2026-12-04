@@ -347,7 +347,7 @@ module.exports = {
 							<component :is="$components.FileField" v-model="mapCreator.environmentDir"></component>
 						</template>
 						<template v-if="mapCreatorInspection && mapCreatorInspection.modelExport && mapCreatorInspectedBundle === mapCreator.bundle.trim()">
-							<label class="ui-checkbox"><input type="checkbox" v-model="mapCreator.installModels" :disabled="!mapCreatorInspection.capabilities.modelImportSupported"/><span>Install and place native models (experimental)</span></label>
+							<label class="ui-checkbox"><input type="checkbox" v-model="mapCreator.installModels" :disabled="!mapCreator.installModels && !mapCreatorInspection.capabilities.modelImportSupported"/><span>Install and place native models (experimental)</span></label>
 							<p v-for="reason in mapCreatorInspection.capabilities.modelImportReasons" :key="reason">{{reason}}</p>
 							<template v-if="mapCreator.installModels">
 								<label v-if="mapCreatorInspection.capabilities.largeMapAuthoringRequired" class="ui-checkbox" style="align-items:flex-start;"><input type="checkbox" v-model="mapCreator.largeMapAuthoring"/><span style="white-space:normal;">Large map authoring only (no Jolt/Playtest/server compilation)</span></label>
@@ -463,7 +463,7 @@ module.exports = {
 				if(inspect){
 					this.mapCreatorInspection=result;this.mapCreatorInspectedBundle=form.bundle.trim();
 					this.mapCreator.dds=result.texturePrefix||this.mapCreator.dds;
-					if(!result.capabilities.modelImportSupported)this.mapCreator.installModels=false;
+					// Retain model-install intent: an unsupported mode blocks creation until the user deliberately deselects it or changes scale.
 					this.mapCreatorStatus='Inspection complete. Choose verified water IDs and create a new map.';
 				}else{
 					this.mapCreatorOutput=result.output;this.mapCreatorStatus=result.message+(result.objectImport?`\nObjects: ${result.objectImport.placed} placed, ${result.objectImport.skipped} skipped. See wow-object-import.json. Restart WorldEditor.`:"");
