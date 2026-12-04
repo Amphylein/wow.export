@@ -346,7 +346,7 @@ module.exports = {
 							<label>Environment directory</label>
 							<component :is="$components.FileField" v-model="mapCreator.environmentDir"></component>
 						</template>
-						<template v-if="mapCreatorInspection && mapCreatorInspection.modelExport && mapCreatorInspectedBundle === mapCreator.bundle.trim()">
+						<template v-if="mapCreatorInspection && mapCreatorInspectedBundle === mapCreator.bundle.trim()">
 							<label class="ui-checkbox"><input type="checkbox" v-model="mapCreator.installModels" :disabled="!mapCreator.installModels && !mapCreatorInspection.capabilities.modelImportSupported"/><span>Install and place native models (experimental)</span></label>
 							<p v-for="reason in mapCreatorInspection.capabilities.modelImportReasons" :key="reason">{{reason}}</p>
 							<template v-if="mapCreator.installModels">
