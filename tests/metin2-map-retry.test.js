@@ -3,8 +3,9 @@ const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
 const {createRetryRunner,profileSha256,snapshot}=require('../src/js/3D/exporters/Metin2MapRetry');
 const {modelJobs}=require('../src/js/3D/exporters/Metin2MapAssets');
-const {readBundle}=require('../src/js/3D/exporters/Metin2MapConvert');
+const {readBundle,runConverter}=require('../src/js/3D/exporters/Metin2MapConvert');
 const {publishCompletedBundle}=require('../src/js/3D/exporters/Metin2MapExport');
+const {spawnSync}=require('node:child_process');
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const config={metin2WriteGr2:true,metin2WriteDDS:true,metin2WriteAmphycol:true,modelsExportTextures:true,modelsExportAlpha:true,metin2Scale:96,metin2TexturePrefix:'d:/ymir work/wow',metin2Gr2ConverterPath:'fixture',metin2GeneratorPath:'fixture',metin2TexconvPath:'fixture'};
 const pin={exporterCommit:'a'.repeat(40),metricVersion:'exact-test',grannyVersion:'fixture',files:Object.fromEntries(['texconv','gr2','granny','generator','reader'].map(k=>[k,'b'.repeat(64)]))};
@@ -24,7 +25,7 @@ async function fixture(fn){
  const tmp=await fs.mkdtemp(path.join(os.tmpdir(),'wow-retry-test-')),root=path.join(tmp,'bundle');
  try{
   for(const p of ['objects/models','raw','dds','textureset'])await fs.mkdir(path.join(root,p),{recursive:true});
-  const inventory={version:1,assets:[17,18,19].map(fileDataID=>({type:'M2',fileDataID,sourceName:'model'+fileDataID+'.m2'})),placements:[17,18,19].map(fileDataID=>({type:'M2',fileDataID,uniqueId:fileDataID,scaleRaw:1024,position:[1,2,3],rotation:[0,0,0]})),unresolved:[],conflicts:[]};
+  const inventory={version:1,assets:[17,18,19].map(fileDataID=>({type:'M2',fileDataID,sourceName:'model'+fileDataID+'.m2'})),placements:[17,18,19].map(fileDataID=>({type:'M2',fileDataID,uniqueId:fileDataID,scaleRaw:1024,position:[51200/3+100,25,51200/3+100],rotation:[0,90,0]})),unresolved:[],conflicts:[]};
   const jobs=modelJobs(inventory,'instance'),j=jobs[0],dir=path.join(root,'objects','models',j.folder);await fs.mkdir(dir);
   const converted=await output(j,path.join(dir,j.stem+'.obj')),assets=[converted,...jobs.slice(1).map(j=>({...j,status:'failed',error:'native failure'}))];
   const exp={version:2,objectScaling:'instance',converted:1,failed:2,assets};
@@ -33,21 +34,36 @@ async function fixture(fn){
   const write=(rel,obj)=>fs.writeFile(path.join(root,rel),JSON.stringify(obj));
   await write('objects/inventory.json',inventory);await write('objects/model-export.json',exp);await write('terrain-bundle.json',manifest);await write('texture-map.json',{7:1});
   await fs.writeFile(path.join(root,'textureset','old.txt'),['TextureSet','TextureCount 1','Start Texture001','"'+config.metin2TexturePrefix+'/grass.dds"','1','1','0','0','1','0','0','End Texture001',''].join('\n'));
-  await fs.writeFile(path.join(root,'dds','grass.dds'),texture);await fs.writeFile(path.join(root,'raw','azeroth.wdt'),'original WDT');await fs.writeFile(path.join(root,'raw','azeroth_0_0.adt'),'original ADT');
+  await fs.writeFile(path.join(root,'dds','grass.dds'),texture);
+  const chunk=(tag,bytes)=>{const h=Buffer.alloc(8);h.write(tag.split('').reverse().join(''));h.writeUInt32LE(bytes.length,4);return Buffer.concat([h,bytes]);};
+  const ver=Buffer.alloc(4);ver.writeUInt32LE(18,0);const roots=[chunk('MVER',ver)],texs=[chunk('MVER',ver)];
+  const mdid=Buffer.alloc(4);mdid.writeUInt32LE(7,0);texs.push(chunk('MDID',mdid));
+  for(let y=0;y<16;y++)for(let x=0;x<16;x++){
+   const h=Buffer.alloc(128);h.writeUInt32LE(x,4);h.writeUInt32LE(y,8);h.writeFloatLE(-y*100/3,104);h.writeFloatLE(-x*100/3,108);h.writeFloatLE(20,112);
+   roots.push(chunk('MCNK',Buffer.concat([h,chunk('MCVT',Buffer.alloc(580))])));
+   texs.push(chunk('MCNK',chunk('MCLY',Buffer.alloc(16))));
+  }
+  const flags=Buffer.alloc(4);flags.writeUInt32LE(0x84,0);
+  await fs.writeFile(path.join(root,'raw','azeroth.wdt'),chunk('MPHD',flags));
+  await fs.writeFile(path.join(root,'raw','azeroth_0_0.adt'),Buffer.concat(roots));
+  await fs.writeFile(path.join(root,'raw','azeroth_0_0_tex0.adt'),Buffer.concat(texs));
   const before=await snapshot(root),approved={version:1,sourceBuild:'fixture-build',profileSha256:profileSha256(config),originalTools:pin,retryTools:pin,files:before,jobs:Object.fromEntries(jobs.map(j=>[j.key,[{id:j.fileDataID,role:'root',sha256:sha(Buffer.from('source '+j.fileDataID))}]]))};
   const calls=[],reads=[],readSource=async id=>{reads.push(id);return Buffer.from('source '+id);};
-  const opts={bundleRoot:root,approvalBytes:JSON.stringify(approved),approvalSha256:sha(JSON.stringify(approved)),sourceBuild:approved.sourceBuild,producerIdentity:identity,config,readSource,convertModel:async(job,out,cfg,read)=>{calls.push(job.key);assert.equal(cfg,config);await read(job.fileDataID);await output(job,out);}};
+  const opts={bundleRoot:root,approvalBytes:JSON.stringify(approved),approvalSha256:sha(JSON.stringify(approved)),sourceBuild:approved.sourceBuild,producerIdentity:identity,config,readSource,convertModel:async(job,out,cfg,read)=>{calls.push(job.key);assert.deepEqual(cfg,config);assert.ok(Object.isFrozen(cfg));await read(job.fileDataID);await output(job,out);}};
   const make=(overrides={})=>createRetryRunner({preflight:async()=>config,readBundle,publishBundle:publishCompletedBundle,hashTools:async()=>pin,...overrides});
   await fn({tmp,root,before,approved,opts,calls,reads,make,jobs,converted});
  }finally{await fs.rm(tmp,{recursive:true,force:true});}
 }
-test('retry only failed keys, preserve all original bytes, create new Map Creator-readable revision',async()=>fixture(async({root,before,opts,calls,make,converted})=>{
+test('retry only failed keys, preserve all original bytes, create new Map Creator-readable revision',async()=>fixture(async({tmp,root,before,opts,calls,make,converted})=>{
  const result=await make()(opts);
  assert.notEqual(result.directory,root);assert.equal(result.preserved,1);assert.equal(result.attempted,2);assert.equal(result.converted,3);assert.equal(result.failed,0);assert.equal(result.incomplete,false);
  assert.deepEqual(calls,['M2:18','M2:19']);assert.deepEqual(await snapshot(root),before);
  const reopened=readBundle(result.directory);assert.equal(reopened.manifest.incomplete,false);assert.equal(reopened.manifest.modelExport.converted,3);
  const after=await snapshot(result.directory);for(const [rel,digest] of Object.entries(before))if(!['terrain-bundle.json','objects/model-export.json'].includes(rel))assert.equal(after[rel],digest,rel);
  const report=JSON.parse(await fs.readFile(path.join(result.directory,'retry-report.json'),'utf8'));assert.deepEqual(report.preserved[0].dds,converted.dds);
+ const ymir=path.join(tmp,'ymir'),property=path.join(tmp,'Property');await fs.mkdir(ymir);await fs.mkdir(property);
+ const map=runConverter(['--bundle',result.directory,'--textureset-dir',path.join(ymir,'textureset'),'--dds-dir',path.join(ymir,'wow'),'--ymir-root',ymir,'--property-dir',property,'--out',path.join(ymir,'retried_map')]);
+ assert.equal(map.objectImport.placed,3);assert.equal(map.incomplete,false);
 }));
 test('missing approval, changed profile/build, changed tool or source, corrupted original all fail before conversion',async()=>fixture(async({root,tmp,opts,calls,make})=>{
  for(const change of [{approvalSha256:undefined},{sourceBuild:'wrong'},{config:{...config,metin2DDSFormat:'B8G8R8A8_UNORM'}},{readSource:async()=>Buffer.from('wrong')}])await assert.rejects(make()({...opts,...change}),/Retry provenance/);
@@ -80,4 +96,37 @@ test('completed-stage EPERM and existing destination preserve both original and 
  assert.equal(await fs.readFile(path.join(final,'sentinel'),'utf8'),'old');assert.equal(readBundle(saved).manifest.modelExport.converted,3);
  assert.deepEqual(await snapshot(root),before);
  await assert.rejects(make({publishBundle:async()=>{throw Object.assign(Error('sharing violation'),{code:'EPERM'});}})(opts),e=>e.code==='EPERM'&&typeof e.recoveryDirectory==='string');
+}));
+
+test('converter cannot swallow provenance failure or omit approved dependency reads',async()=>fixture(async({tmp,root,before,opts,make})=>{
+ await assert.rejects(make()({...opts,convertModel:async(job,out,cfg,read)=>{try{await read(777);}catch{}await read(job.fileDataID);await output(job,out);}}),/unapproved dependency/);
+ await assert.rejects(make()({...opts,convertModel:async(job,out)=>output(job,out)}),/did not read the approved dependency closure/);
+ assert.deepEqual(await fs.readdir(tmp),['bundle']);assert.deepEqual(await snapshot(root),before);
+}));
+test('new texture bytes cannot overwrite preserved DDS even under same filename',async()=>fixture(async({tmp,root,before,opts,make})=>{
+ await assert.rejects(make()({...opts,convertModel:async(job,out,cfg,read)=>{
+  await read(job.fileDataID);await output(job,out);
+  const stem=out.replace(/\.obj$/,'.metin2'),file=path.join(path.dirname(stem),'texture_'+job.fileDataID+'.dds'),data=await fs.readFile(file);data[128]=44;
+  const report=JSON.parse(await fs.readFile(stem+'.collision.json','utf8'));report.dds[0].file='grass.dds';report.dds[0].sha256=sha(data);report.materialBindings[0].texture=cfg.metin2TexturePrefix+'/grass.dds';
+  await fs.writeFile(path.join(path.dirname(stem),'grass.dds'),data);await fs.writeFile(stem+'.collision.json',JSON.stringify(report));
+ }}),/conflicting DDS bytes/);
+ assert.deepEqual(await fs.readdir(tmp),['bundle']);assert.deepEqual(await snapshot(root),before);
+}));
+test('hard process interruption leaves original intact and never publishes an incomplete stage',async()=>fixture(async({tmp,root,before,opts,approved})=>{
+ const stateFile=path.join(tmp,'child-options.json');
+ await fs.writeFile(stateFile,JSON.stringify({bundleRoot:root,approvalBytes:opts.approvalBytes,approvalSha256:opts.approvalSha256,sourceBuild:opts.sourceBuild,producerIdentity:opts.producerIdentity,config:opts.config,pin:approved.retryTools}));
+ const child=String.raw`
+const fs=require('node:fs');
+const {createRetryRunner}=require(process.argv[2]),{readBundle}=require(process.argv[3]),{publishCompletedBundle}=require(process.argv[4]);
+const o=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));
+const run=createRetryRunner({preflight:async()=>o.config,readBundle,publishBundle:publishCompletedBundle,hashTools:async()=>o.pin});
+run({...o,readSource:async id=>Buffer.from('source '+id),convertModel:async(job,out,cfg,read)=>{await read(job.fileDataID);fs.writeFileSync(out,'partial work');process.exit(97);}}).catch(e=>{console.error(e);process.exit(1);});
+`;
+ const result=spawnSync(process.execPath,['-e',child,stateFile,require.resolve('../src/js/3D/exporters/Metin2MapRetry'),require.resolve('../src/js/3D/exporters/Metin2MapConvert'),require.resolve('../src/js/3D/exporters/Metin2MapExport')],{encoding:'utf8'});
+ assert.equal(result.status,97,result.stderr);
+ const names=await fs.readdir(tmp),stages=names.filter(n=>n.startsWith('.retry-stage-'));
+ assert.equal(stages.length,1);assert.equal(names.some(n=>n.startsWith('bundle_retry_')),false);
+ await assert.rejects(fs.lstat(path.join(tmp,stages[0],'terrain-bundle.json')),{code:'ENOENT'});
+ await assert.rejects(fs.lstat(path.join(tmp,stages[0],'retry-report.json')),{code:'ENOENT'});
+ assert.deepEqual(await snapshot(root),before);
 }));

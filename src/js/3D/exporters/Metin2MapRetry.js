@@ -18,6 +18,8 @@ function canonical(v){
  fail('non-JSON value in approved profile or evidence');
 }
 const same=(a,b)=>canonical(a)===canonical(b);
+function deepFreeze(value){if(value&&typeof value==='object'){for(const child of Object.values(value))deepFreeze(child);Object.freeze(value);}return value;}
+const immutableJSON=value=>deepFreeze(JSON.parse(canonical(value)));
 const profileSha256=config=>sha(canonical(Object.fromEntries(Object.entries(config).filter(([k])=>!['metin2Gr2ConverterPath','metin2GeneratorPath','metin2TexconvPath'].includes(k)))));
 const requiredTools=['texconv','gr2','granny','generator','reader'];
 function checkToolPin(pin){
@@ -112,7 +114,8 @@ function jobDependencies(approved,jobs){
  return {all,byJob};
 }
 async function checkedSource(readSource,id,digest){
- const bytes=await readSource(id);
+ let bytes;
+ try{bytes=await readSource(id);}catch(e){fail('source dependency unavailable: '+id+' ('+e.message+')');}
  if(!(Buffer.isBuffer(bytes)||bytes instanceof Uint8Array)||sha(bytes)!==digest)fail('source dependency hash mismatch: '+id);
  return bytes;
 }
@@ -127,8 +130,9 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
   cancel();
   const approved=approvalRecord(approvalBytes,approvalSha256);
   if(sourceBuild!==approved.sourceBuild||typeof readSource!=='function'||typeof convertModel!=='function')fail('exact source build and trusted source/converter adapters required');
-  assetExportProfile(config);
-  if(profileSha256(config)!==approved.profileSha256)fail('export profile differs from approved original');
+  const requested=immutableJSON(config);
+  assetExportProfile(requested);
+  if(profileSha256(requested)!==approved.profileSha256)fail('export profile differs from approved original');
   const root=path.resolve(bundleRoot),real=await fs.realpath(root);
   const cmp=p=>process.platform==='win32'?p.toLowerCase():p;
   if(cmp(real)!==cmp(root))fail('bundle path must not traverse symlinks');
@@ -136,7 +140,8 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
   if(!same(before,approved.files))fail('original bundle snapshot differs from approval');
   const bundle=readBundle(root),manifest=bundle.manifest,inventory=bundle.objectInventory;
   if(!inventory||manifest.modelExport?.path!=='objects/model-export.json')fail('model bundle required');
-  if(config.metin2TexturePrefix!==manifest.texturePrefix)fail('texture prefix differs from approved bundle');
+  if(manifest.coverageStatusVersion!==undefined&&manifest.coverageStatusVersion!==1)fail('unsupported coverage status version');
+  if(requested.metin2TexturePrefix!==manifest.texturePrefix)fail('texture prefix differs from approved bundle');
   const original=await json(path.join(root,'objects','model-export.json')),mode=scalingMode(original.objectScaling??'baked');
   if(original.version!==(mode==='instance'?2:1)||mode!==scalingMode(manifest.modelExport.objectScaling??'baked')||!Array.isArray(original.assets))fail('invalid model manifest version/scaling');
   const jobs=modelJobs(inventory,mode),byKey=new Map(original.assets.map(a=>[a.key,a]));
@@ -155,7 +160,7 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
   if(!success.length||!failed.length||success.length!==original.converted||failed.length!==original.failed||original.converted!==manifest.modelExport.converted||original.failed!==manifest.modelExport.failed)fail('retry requires matching nonzero converted and failed job counts');
   const deps=jobDependencies(approved.jobs,jobs);
   progress('Checking native retry tools',0,1);
-  const effective=await preflight({...config},{includeModels:true,cancel});
+  const effective=immutableJSON(await preflight({...requested},{includeModels:true,cancel}));
   if(profileSha256(effective)!==approved.profileSha256||!same(await hashTools(effective,producerIdentity),approved.retryTools))fail('effective tool/metric/SDK/profile pin mismatch');
   const modelRoot=path.join(root,'objects','models');
   for(const job of success){cancel();await verifyAsset(modelRoot,job,byKey.get(job.key),manifest.texturePrefix);}
@@ -176,11 +181,18 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
    }
    const work=path.join(stage,'.retry-models'),keys=new Set(failed.map(j=>j.key));
    const rerun=await exportMapModels(inventory,{io:fs,join:path.join,root:work,objectScaling:mode,jobKeys:keys,hash:sha,cancel,progress,fatalError:e=>e.code==='RETRY_PROVENANCE'||fatalIO(e),convert:async(job,out)=>{
-    const allowed=deps.byJob.get(job.key);
-    const readVerifiedSource=async id=>{cancel();if(!allowed.has(id))fail('unapproved dependency '+id+' for '+job.key);return checkedSource(readSource,id,allowed.get(id));};
+    const allowed=deps.byJob.get(job.key),used=new Set();let violation=null;
+    const readVerifiedSource=async id=>{
+     try{cancel();if(!allowed.has(id))fail('unapproved dependency '+id+' for '+job.key);
+      const bytes=await checkedSource(readSource,id,allowed.get(id));used.add(id);return bytes;
+     }catch(e){violation=e;throw e;}
+    };
     // Host contract: all source access during conversion must use this resolver;
     // no live mutable global config, no unverified fallback CASC dependency.
-    await convertModel(job,out,effective,readVerifiedSource);
+    // A loader catching a dependency error cannot turn it into a verified asset.
+    try{await convertModel(job,out,effective,readVerifiedSource);}catch(e){throw violation||e;}
+    if(violation)throw violation;
+    if(used.size!==allowed.size)fail('converter did not read the approved dependency closure: '+job.key);
    }});
    const fresh=new Map(rerun.assets.map(a=>[a.key,a]));
    if(fresh.size!==failed.length)fail('retry result keys mismatch');
@@ -195,6 +207,12 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
    await fs.rm(work,{recursive:true});
    const assets=original.assets.map(a=>fresh.get(a.key)??a);
    const merged={...original,assets,converted:assets.filter(a=>a.status==='converted').length,failed:assets.filter(a=>a.status==='failed').length};
+   // The Map Creator installs textures into a shared game prefix. A new model
+   // must not introduce different bytes under an existing texture filename.
+   const textures=new Map();
+   const registerDDS=(file,digest)=>{const name=path.posix.basename(file).toLowerCase();if(textures.has(name)&&textures.get(name)!==digest)fail('conflicting DDS bytes at game texture path: '+name);textures.set(name,digest);};
+   for(const e of manifest.dds)registerDDS(e.file,e.sha256);
+   for(const a of assets)if(a.status==='converted')for(const e of a.dds)registerDDS(e.file,e.sha256);
    const incomplete=bundleCoverageIncomplete(merged,inventory);
    const revised={...manifest,coverageStatusVersion:1,incomplete,modelExport:{...manifest.modelExport,converted:merged.converted,failed:merged.failed}};
    const report={version:1,sourceBundle:path.basename(root),approvalSha256,sourceBuild,originalTools:approved.originalTools,retryTools:approved.retryTools,profileSha256:approved.profileSha256,originalConverted:success.length,attempted:failed.length,converted:merged.converted,failed:merged.failed,incomplete,results:failed.map(j=>({key:j.key,previousError:byKey.get(j.key).error,status:fresh.get(j.key).status,...(fresh.get(j.key).error?{error:fresh.get(j.key).error}:{})})),preserved:success.map(j=>({key:j.key,gr2Sha256:byKey.get(j.key).gr2Sha256,amphycolSha256:byKey.get(j.key).amphycolSha256,dds:byKey.get(j.key).dds}))};
@@ -210,6 +228,7 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
    await write(path.join(stage,'terrain-bundle.json'),revised);
    await write(path.join(stage,'retry-report.json'),report);
    readBundle(stage); // existing terrain/bundle validation, never regenerate ADTs
+   await snapshot(stage,cancel); // reject symlink/special-file outputs before publish
    completed=true;cancel();
    await publishBundle(stage,final,{cancel});
    return {directory:final,incomplete,attempted:failed.length,preserved:success.length,converted:merged.converted,failed:merged.failed};
