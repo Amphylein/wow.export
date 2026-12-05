@@ -174,4 +174,6 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   await fs.rm(stage,{recursive:true,force:true});throw e;
  }
 }
-module.exports={selection,textureSet,usedTextureIDs,nativeUVScale,textureScalePlan,exportTerrainBundle,publishCompletedBundle};
+// Lazy import avoids a cycle with the shared completed-stage publication helper.
+const retryTerrainBundle=options=>require('./Metin2MapRetry').retryTerrainBundle(options);
+module.exports={selection,textureSet,usedTextureIDs,nativeUVScale,textureScalePlan,exportTerrainBundle,publishCompletedBundle,retryTerrainBundle};
