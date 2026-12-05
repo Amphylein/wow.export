@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs/promises'),path=require('node:path');
 const crypto=require('node:crypto');
-const {prepareTextures}=require('./Metin2NativeAdapters');
+const {prepareTextures,preflightMapTools}=require('./Metin2NativeAdapters');
 const {mirrorDDS}=require('./Metin2DDSMirror');
 const {publishTextureIndex}=require('./Metin2TextureStore');
 const {sourcePlacements,buildObjectInventory}=require('./Metin2MapObjects');
@@ -79,13 +79,19 @@ async function publishCompletedBundle(stage,final,{io=fs,wait=ms=>new Promise(re
 }
 
 // Dependency injection keeps CASC/BLP and NW.js out of synthetic tests.
-async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,includeObjectInventory=false,convertModel=null,objectScaling='baked',cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex,publishBundle=publishCompletedBundle}){
+async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,includeObjectInventory=false,convertModel=null,objectScaling='baked',cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex,publishBundle=publishCompletedBundle,preflight=preflightMapTools}){
  const sorted=selection(tiles);
- if(convertModel){if(!includeObjectInventory)throw Error("Model export requires object inventory");assetExportProfile(config,process.env); }
+ const requestedConfig={...config};
+ if(convertModel){if(!includeObjectInventory)throw Error("Model export requires object inventory");assetExportProfile(requestedConfig,process.env); }
  if(!/^[a-z0-9_-]+$/i.test(mapDir))throw Error('Invalid map directory');
  const prefix=String(config.metin2TexturePrefix||'d:/ymir work/terrain/wow').trim().replace(/\\/g,'/').replace(/\/+$/,'');
  if(!/^d:\/ymir work\/[a-z0-9_ /-]+$/i.test(prefix)||prefix.split('/').some(s=>s==='.'||s==='..'))throw Error('Set a game texture prefix under d:/ymir work/');
- const cfg={...config,metin2TexturePrefix:prefix,metin2WriteDDS:true,metin2DDSFormat:'BC3_UNORM',modelsExportAlpha:true};
+ // No CASC access or export directory creation before all required tools pass.
+ progress('Checking native export tools',0,1);
+ const modelConfig=await preflight(requestedConfig,{includeModels:!!convertModel,cancel});
+ cancel();
+ const cfg={...modelConfig,metin2TexturePrefix:prefix,metin2WriteDDS:true,metin2DDSFormat:'BC3_UNORM',modelsExportAlpha:true};
+ progress('Checking native export tools',1,1);
  const base='world/maps/'+mapDir+'/'+mapDir;
  await fs.mkdir(outputRoot,{recursive:true});
  const label='wow_'+mapDir.toLowerCase()+'_'+crypto.createHash('sha256').update(sorted.join(',')).digest('hex').slice(0,10)+'_'+crypto.randomBytes(4).toString('hex');
@@ -139,7 +145,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   const textureSetPath='textureset\\'+label+'.txt';
   const inventory=includeObjectInventory?buildObjectInventory(objectParts):null;
   if(inventory)await fs.writeFile(path.join(stage,'objects','inventory.json'),JSON.stringify(inventory,null,2)+'\n',{flag:'wx'});
-  const modelExport=convertModel?await exportMapModels(inventory,{io:fs,join:path.join,root:path.join(stage,'objects','models'),convert:convertModel,objectScaling,hash:v=>crypto.createHash("sha256").update(v).digest("hex"),cancel,progress}):null;
+  const modelExport=convertModel?await exportMapModels(inventory,{io:fs,join:path.join,root:path.join(stage,'objects','models'),convert:(job,out)=>convertModel(job,out,modelConfig),objectScaling,hash:v=>crypto.createHash("sha256").update(v).digest("hex"),cancel,progress}):null;
   if(modelExport)await fs.writeFile(path.join(stage,'objects','model-export.json'),JSON.stringify(modelExport,null,2)+'\n',{flag:'wx'});
   await fs.writeFile(path.join(sets,label+'.txt'),set.text,{flag:'wx'});
   await fs.writeFile(path.join(stage,'texture-map.json'),JSON.stringify(set.mapping,null,2)+'\n',{flag:'wx'});
@@ -148,11 +154,17 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   // All bundle data and reports are written; keep the stage AND the
   // published texture references if final publication fails or is cancelled.
   completed=true;
+  const incomplete=!!modelExport&&(modelExport.failed>0||modelExport.converted===0||inventory.unresolved.length>0||inventory.conflicts.length>0);
+  if(modelExport&&modelExport.converted===0){
+   const error=Error('INCOMPLETE: no native models verified (0 converted, '+modelExport.failed+' failed). No bundle published. Terrain and model-export.json preserved for explicit terrain-only use or diagnosis: '+stage);
+   error.code='NO_VERIFIED_MODELS';error.recoveryDirectory=stage;error.modelExport={converted:0,failed:modelExport.failed};throw error;
+  }
   progress('Publishing completed terrain bundle',0,1);
   await publishBundle(stage,final,{cancel});
-  return {directory:final,textureCount:ordered.length,textureSet:textureSetPath,...(modelExport?{modelExport:{converted:modelExport.converted,failed:modelExport.failed}}:{})};
+  return {directory:final,textureCount:ordered.length,textureSet:textureSetPath,incomplete,...(modelExport?{modelExport:{converted:modelExport.converted,failed:modelExport.failed}}:{})};
  }catch(e){
   if(completed){
+   if(e.code==='NO_VERIFIED_MODELS')throw e;
    const recovery=new Error('Completed bundle preserved after publication failure ('+(e.code||'ERROR')+'): '+e.message+'; recovery folder: '+stage+'; intended destination: '+final+'. Close processes holding the folder and retry the rename to the intended destination without overwriting existing data.',{cause:e});
    recovery.code=e.code||'BUNDLE_PUBLICATION_FAILED';
    recovery.recoveryDirectory=stage;recovery.intendedDestination=final;

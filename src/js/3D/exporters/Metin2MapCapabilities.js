@@ -9,7 +9,10 @@ function mapCapabilities(size,scale,modelExport){
  const authoringSizeSupported=size.every(n=>n<=AUTHORING_AXIS_LIMIT)&&sectors<=AUTHORING_SECTOR_LIMIT;
  const modelImportReasons=[],advancedTerrainReasons=[];
  if(!modelExport)modelImportReasons.push('Bundle contains no native model export.');
- else if(scale!==96&&modelExport.objectScaling!=='instance')modelImportReasons.push('Scale '+scale+' requires an existing Native Instance Scaling bundle; baked models require scale 96.');
+ else {
+  if(modelExport.converted===0)modelImportReasons.push('No verified native models in bundle (0 converted, '+modelExport.failed+' failed). Inspect model-export.json or explicitly select terrain-only.');
+  if(scale!==96&&modelExport.objectScaling!=='instance')modelImportReasons.push('Scale '+scale+' requires an existing Native Instance Scaling bundle; baked models require scale 96.');
+ }
  if(!authoringSizeSupported)modelImportReasons.push('Native model authoring is limited to '+AUTHORING_SECTOR_LIMIT+' sectors and '+AUTHORING_AXIS_LIMIT+' per axis.');
  if(scale!==96)advancedTerrainReasons.push('Advanced terrain sidecar installation requires scale 96 (current '+scale+').');
  if(!joltSizeSupported)advancedTerrainReasons.push('Advanced terrain sidecar installation supports up to '+JOLT_SECTOR_LIMIT+' sectors (bundle '+sectors+').');

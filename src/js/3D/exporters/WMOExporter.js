@@ -356,7 +356,7 @@ class WMOExporter {
 	 * @param {ExportHelper} helper
 	 * @param {Array} fileManifest
 	 */
-	async exportAsOBJ(out, helper, fileManifest, split_groups = false, metin2Profile = false, nativeScaleOverride = undefined) {
+	async exportAsOBJ(out, helper, fileManifest, split_groups = false, metin2Profile = false, nativeScaleOverride = undefined, nativeConfigOverride = undefined) {
 		if (metin2Profile && split_groups)
 			throw new Error('Metin2 static export requires combined WMO groups; disable Split WMO Groups');
 		if (split_groups) {
@@ -364,7 +364,7 @@ class WMOExporter {
 			return;
 		}
 
-		const config = core.view.config;
+		const config = nativeConfigOverride ?? core.view.config;
 		const casc = core.view.casc;
 		const obj = new OBJWriter(out);
 		obj.flip_uvs = true;

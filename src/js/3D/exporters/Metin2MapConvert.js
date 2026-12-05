@@ -633,12 +633,17 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  }else installBundleFile(bundle.setFile,path.join(setsDir,revisedName),createdAssets);
  if(withModels)objectImport=importNativeObjects({fs,path,hash:v=>require("node:crypto").createHash("sha256").update(v).digest("hex"),bundleRoot:bundle.root,inventory:bundle.objectInventory,metadata:bundle.manifest.modelExport,plan,ymirRoot:options["--ymir-root"],propertyRoot:options["--property-dir"],ddsDir,stage,output,texturePrefix:bundle.manifest.texturePrefix,created:createdAssets,installFile:installBundleFile,progress,warn:log,largeMapAuthoring});
  }
+ if(withModels&&(!objectImport||objectImport.placed===0)){
+ const reasons={};for(const p of objectImport?.skippedPlacements||[])reasons[p.reason]=(reasons[p.reason]||0)+1;
+ throw Error("Native model import requested but zero verified object placements; no map published. "+(objectImport?.skipped??0)+" skipped; "+bundle.manifest.modelExport.converted+" converted, "+bundle.manifest.modelExport.failed+" failed model jobs. Reasons: "+JSON.stringify(reasons)+". Inspect objects/model-export.json or explicitly select terrain-only.");
+ }
  if(fs.existsSync(output))throw Error("output already exists");
  fs.renameSync(stage,output);
  }catch(e){for(const dest of createdAssets.reverse())try{fs.unlinkSync(dest);}catch{}fs.rmSync(stage,{recursive:true,force:true});throw e;}
- const message="Created "+output+" ("+g.countX+"x"+g.countY+" sectors), "+g.holes+" chunks with filled holes. "+(authoringOnly?"AUTHORING ONLY: absolute-Z objects installed; Jolt/Playtest/server compilation not supported at this size. Open only in compatible WorldEditor for visual review.":"Rebuild derived data in WorldEditor.");
+ const incomplete=!!objectImport&&(objectImport.skipped>0||bundle.manifest.modelExport.failed>0);
+ const message=(incomplete?"INCOMPLETE object coverage; created partial map ":"Created ")+output+" ("+g.countX+"x"+g.countY+" sectors), "+g.holes+" chunks with filled holes. "+(authoringOnly?"AUTHORING ONLY: absolute-Z objects installed; Jolt/Playtest/server compilation not supported at this size. Open only in compatible WorldEditor for visual review.":"Rebuild derived data in WorldEditor.");
  log(message);
  if(!mapping)log("Height-only: template textures retained.");
- return {output,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm,holesFilled:g.holes,message,authoringOnly,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
+ return {output,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm,holesFilled:g.holes,message,authoringOnly,incomplete,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
 }
 module.exports={runConverter,selftest,readBundle,validateBundleTextureSet,chunks,parseRoot,parseTextures,makeGrid,at,nativeTiles,nativeHeight,nativeWater,paddingAttributes,scaleTextureSet,worldScale};
