@@ -130,3 +130,12 @@ run({...o,readSource:async id=>Buffer.from('source '+id),convertModel:async(job,
  await assert.rejects(fs.lstat(path.join(tmp,stages[0],'retry-report.json')),{code:'ENOENT'});
  assert.deepEqual(await snapshot(root),before);
 }));
+
+test('symlink or junction to a bundle is rejected before any conversion',async()=>fixture(async({tmp,root,before,opts,make,calls})=>{
+ const alias=path.join(tmp,'bundle_alias');
+ try{await fs.symlink(root,alias,process.platform==='win32'?'junction':'dir');}
+ catch(e){if(e.code==='EPERM'||e.code==='EACCES')return;throw e;}
+ await assert.rejects(make()({...opts,bundleRoot:alias}),/symlinks or junctions/);
+ assert.deepEqual(calls,[]);assert.deepEqual(await snapshot(root),before);
+ await fs.unlink(alias).catch(async e=>{if(process.platform==='win32')await fs.rmdir(alias);else throw e;});
+}));

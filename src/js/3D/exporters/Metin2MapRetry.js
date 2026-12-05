@@ -133,9 +133,15 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
   const requested=immutableJSON(config);
   assetExportProfile(requested);
   if(profileSha256(requested)!==approved.profileSha256)fail('export profile differs from approved original');
-  const root=path.resolve(bundleRoot),real=await fs.realpath(root);
-  const cmp=p=>process.platform==='win32'?p.toLowerCase():p;
-  if(cmp(real)!==cmp(root))fail('bundle path must not traverse symlinks');
+  // Windows may return a long path for an ordinary DOS 8.3 alias. Compare
+  // filesystem objects, not spelling; reject symlinks/junctions explicitly.
+  const requestedRoot=path.resolve(bundleRoot);
+  for(let dir=requestedRoot;;dir=path.dirname(dir)){
+   const st=await fs.lstat(dir);
+   if(!st.isDirectory()||st.isSymbolicLink())fail('bundle path must not traverse symlinks or junctions: '+dir);
+   if(path.dirname(dir)===dir)break;
+  }
+  const root=await fs.realpath(requestedRoot);
   const before=await snapshot(root,cancel);
   if(!same(before,approved.files))fail('original bundle snapshot differs from approval');
   const bundle=readBundle(root),manifest=bundle.manifest,inventory=bundle.objectInventory;
