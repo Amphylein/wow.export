@@ -123,16 +123,7 @@ function fatalIO(error){
  for(let e=error;e;e=e.cause)if(['ENOSPC','EDQUOT','EIO','EROFS','EACCES','EPERM','EMFILE','ENFILE'].includes(e.code))return true;
  return false;
 }
-// Factory only for test/integration dependency injection. Production entry
-// always uses the established preflight, bundle reader and publication helper.
-function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPins,copyFile=fs.copyFile}){
- return async function retryTerrainBundle({bundleRoot,approvalBytes,approvalSha256,sourceBuild,producerIdentity,config,readSource,convertModel,cancel=()=>{},progress=()=>{}}){
-  cancel();
-  const approved=approvalRecord(approvalBytes,approvalSha256);
-  if(sourceBuild!==approved.sourceBuild||typeof readSource!=='function'||typeof convertModel!=='function')fail('exact source build and trusted source/converter adapters required');
-  const requested=immutableJSON(config);
-  assetExportProfile(requested);
-  if(profileSha256(requested)!==approved.profileSha256)fail('export profile differs from approved original');
+async function inspectBundleContext(bundleRoot,readBundle,cancel){
   // Windows may return a long path for an ordinary DOS 8.3 alias. Compare
   // filesystem objects, not spelling; reject symlinks/junctions explicitly.
   const requestedRoot=path.resolve(bundleRoot);
@@ -143,11 +134,9 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
   }
   const root=await fs.realpath(requestedRoot);
   const before=await snapshot(root,cancel);
-  if(!same(before,approved.files))fail('original bundle snapshot differs from approval');
   const bundle=readBundle(root),manifest=bundle.manifest,inventory=bundle.objectInventory;
   if(!inventory||manifest.modelExport?.path!=='objects/model-export.json')fail('model bundle required');
   if(manifest.coverageStatusVersion!==undefined&&manifest.coverageStatusVersion!==1)fail('unsupported coverage status version');
-  if(requested.metin2TexturePrefix!==manifest.texturePrefix)fail('texture prefix differs from approved bundle');
   const original=await json(path.join(root,'objects','model-export.json')),mode=scalingMode(original.objectScaling??'baked');
   if(original.version!==(mode==='instance'?2:1)||mode!==scalingMode(manifest.modelExport.objectScaling??'baked')||!Array.isArray(original.assets))fail('invalid model manifest version/scaling');
   const jobs=modelJobs(inventory,mode),byKey=new Map(original.assets.map(a=>[a.key,a]));
@@ -163,7 +152,110 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
     failed.push(job);
    }else fail('invalid job status: '+job.key);
   }
-  if(!success.length||!failed.length||success.length!==original.converted||failed.length!==original.failed||original.converted!==manifest.modelExport.converted||original.failed!==manifest.modelExport.failed)fail('retry requires matching nonzero converted and failed job counts');
+  if(success.length!==original.converted||failed.length!==original.failed||original.converted!==manifest.modelExport.converted||original.failed!==manifest.modelExport.failed)fail('model manifest counts disagree with inventory');
+  return {root,before,bundle,manifest,inventory,original,mode,jobs,byKey,success,failed};
+}
+
+// Evidence collection is deliberately separate from approval. It never
+// executes tools or CASC, generates an approval digest, or writes to a bundle.
+const evidenceKinds=new Set(['runtime-log','export-log','settings','defaults','tool','build-metadata','source-manifest']);
+async function inspectEvidence(input,cancel){
+ if(!plain(input)||!evidenceKinds.has(input.kind)||typeof input.file!=='string'||!input.file.trim())fail('unknown or invalid evidence file');
+ const file=path.resolve(input.file);
+ await regular(file);
+ const st=await fs.stat(file),digest=await fileHash(file);
+ const evidence={kind:input.kind,file,sha256:digest,size:st.size,mtime:st.mtime.toISOString(),classification:'observed-at-audit; historical association not established'};
+ if(input.kind==='runtime-log'||input.kind==='export-log'){
+  const readline=require('node:readline'),stream=createReadStream(file);
+  const lines=readline.createInterface({input:stream,crlfDelay:Infinity});
+  const anchors=[],counts=Object.create(null);let n=0,truncated=false;
+  try{
+   for await(const line of lines){
+    cancel();n++;
+    let category=null,id=null;
+    const match=/Loading (?:local|remote) CASC file (\d+)(?:\s|$)/i.exec(line);
+    if(match){category='casc-read';id=Number(match[1]);}
+    else if(/Loaded config defaults:|Loaded user config:/i.test(line))category='settings';
+    else if(/Loading local CASC build:|Preloading remote CASC build:|BuildConfig:/i.test(line))category='build';
+    else if(/Log pool overflow|log entries have been truncated/i.test(line))category='log-loss';
+    else if(/Exporting (?:M2|WMO) model|Finished export|terrain bundle|model-export\.json|AMPHYCOL|No referenced geometry/i.test(line))category='export';
+    if(category){
+     counts[category]=(counts[category]||0)+1;
+     if(anchors.length<10000)anchors.push({line:n,category,...(id===null?{}:{fileDataID:id})});else truncated=true;
+    }
+   }
+  }finally{lines.close();stream.destroy();}
+  // No raw log lines in this report: startup logs may contain private settings.
+  evidence.logIndex={lines:n,counts,anchors,truncated};
+ }
+ cancel();
+ if(await fileHash(file)!==digest)fail('evidence file changed during audit: '+file);
+ return evidence;
+}
+async function inspectRetryBundle({bundleRoot,evidenceFiles=[],cancel=()=>{},progress=()=>{}}){
+ const readBundle=require('./Metin2MapConvert').readBundle;
+ const {root,before,manifest,inventory,mode,jobs,byKey,success,failed}=await inspectBundleContext(bundleRoot,readBundle,cancel);
+ const modelRoot=path.join(root,'objects','models'),observedJobs=[];
+ let gr2=0,amphycol=0,dds=0,noSourceCollision=0,n=0;
+ for(const job of jobs){
+  cancel();const a=byKey.get(job.key);
+  progress('Auditing model assets',++n,jobs.length);
+  const item={key:job.key,type:job.type,fileDataID:job.fileDataID,status:a.status,sourceName:job.sourceName,scale:job.scale};
+  if(a.status==='converted'){
+   await verifyAsset(modelRoot,job,a,manifest.texturePrefix);
+   const report=await json(path.join(modelRoot,...a.report.split('/')));
+   gr2++;dds+=a.dds.length;
+   if(a.collision==='generated')amphycol++;else noSourceCollision++;
+   item.report={path:'objects/models/'+a.report,sha256:before['objects/models/'+a.report],units:report.units,axis:report.axis,scale:report.scale,pivotMode:report.pivotMode,rotationDegreesXYZ:report.rotationDegreesXYZ,geometryBudgetCm:report.geometryBudgetCm??null,collisionTriangles:report.collisionTriangles,validation:report.validation??null,gr2Backend:report.gr2.backend,
+    // These are texture ID hints and hashes of exported DDS bytes, NOT
+    // decoded CASC source bytes (see Metin2TextureStore.sourceSha256).
+    textureHints:report.dds.map(d=>({file:d.file,sourceFileDataID:d.sourceFileDataID??null,sourceTexturePath:d.sourceTexturePath??null,convertedDDSHashHint:d.sourceSha256??null,outputSha256:d.sha256}))};
+   item.assetHashes={gr2:a.gr2Sha256,amphycol:a.amphycolSha256,dds:a.dds};
+  }else item.error=a.error;
+  item.sourceClosureStatus='unverified';
+  observedJobs.push(item);
+ }
+ const evidence=[];
+ for(const file of evidenceFiles){cancel();evidence.push(await inspectEvidence(file,cancel));}
+ if(!same(await snapshot(root,cancel),before))fail('original bundle changed during audit');
+ return {version:1,kind:'retry-provenance-audit',approvalStatus:'NOT_APPROVED',canRetry:false,
+  bundle:{directory:root,mapDir:manifest.mapDir,texturePrefix:manifest.texturePrefix,objectScaling:mode,converted:success.length,failed:failed.length,incomplete:manifest.incomplete===true||bundleCoverageIncomplete(manifest.modelExport,inventory),hasPriorRetryReport:Object.hasOwn(before,'retry-report.json')},
+  verifiedOutputFiles:{gr2,amphycol,dds,noSourceCollision,terrainDDS:manifest.dds.length},bundleSnapshot:before,observedJobs,evidence,
+  missingHistoricalProof:['original exact source build/product/root and encoding identity','original effective options and producer source commit','original native binaries, Granny SDK and collision metric pins','complete historical decoded CASC dependency hashes for every job','independent INT review and approved evidence digest'],
+  notes:['Output hashes verify existing bytes, not historical source identity.','Log anchors are line references only; startup settings and current tool hashes do not prove export-time settings.','No converter, CASC read, retry, or publication was performed.']};
+}
+async function auditCLI(argv){
+ if(argv[0]!=='--inspect'||!argv[1])throw Error('Usage: node Metin2MapRetry.js --inspect <bundle> [--evidence <kind> <file>] ...');
+ const evidenceFiles=[];
+ for(let i=2;i<argv.length;i+=3){
+  if(argv[i]!=='--evidence'||!argv[i+1]||!argv[i+2])throw Error('Expected --evidence <kind> <file>');
+  evidenceFiles.push({kind:argv[i+1],file:argv[i+2]});
+ }
+ const report=await inspectRetryBundle({bundleRoot:argv[1],evidenceFiles});
+ process.stdout.write(JSON.stringify(report,null,2)+'\n');
+}
+// Factory only for test/integration dependency injection. Production entry
+// always uses the established preflight, bundle reader and publication helper.
+function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPins,copyFile=fs.copyFile}){
+ return async function retryTerrainBundle({bundleRoot,approvalBytes,approvalSha256,sourceBuild,producerIdentity,config,readSource,convertModel,cancel=()=>{},progress=()=>{}}){
+  cancel();
+  const approved=approvalRecord(approvalBytes,approvalSha256);
+  if(sourceBuild!==approved.sourceBuild||typeof readSource!=='function'||typeof convertModel!=='function')fail('exact source build and trusted source/converter adapters required');
+  const requested=immutableJSON(config);
+  assetExportProfile(requested);
+  if(profileSha256(requested)!==approved.profileSha256)fail('export profile differs from approved original');
+  const {root,before,manifest,inventory,original,mode,jobs,byKey,success,failed}=await inspectBundleContext(bundleRoot,readBundle,cancel);
+  if(!same(before,approved.files))fail('original bundle snapshot differs from approval');
+  if(requested.metin2TexturePrefix!==manifest.texturePrefix)fail('texture prefix differs from approved bundle');
+  if(!success.length||!failed.length)fail('retry requires nonzero converted and failed job counts');
+  // A single originalTools pin cannot attest a revision produced by mixed
+  // native tool chains. Until per-asset history is supported, reject it.
+  let previousRetry=null;
+  if(Object.hasOwn(before,'retry-report.json')){
+   previousRetry=await json(await regular(path.join(root,'retry-report.json')));
+   if(previousRetry.version!==1||!same(previousRetry.originalTools,approved.originalTools)||!same(previousRetry.retryTools,approved.originalTools)||previousRetry.sourceBuild!==approved.sourceBuild||previousRetry.profileSha256!==approved.profileSha256)
+    fail('prior retry revision requires per-asset producer history approval; mixed historical tool pins cannot be collapsed');
+  }
   const deps=jobDependencies(approved.jobs,jobs);
   progress('Checking native retry tools',0,1);
   const effective=immutableJSON(await preflight({...requested},{includeModels:true,cancel}));
@@ -232,6 +324,13 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
    const write=(file,obj)=>fs.writeFile(file,JSON.stringify(obj,null,2)+'\n',{flag:'wx'});
    await write(path.join(stage,'objects','model-export.json'),merged);
    await write(path.join(stage,'terrain-bundle.json'),revised);
+   if(previousRetry){
+    const rel='retry-history/'+before['retry-report.json']+'.json',target=path.join(stage,...rel.split('/'));
+    await fs.mkdir(path.dirname(target),{recursive:true});
+    if(!Object.hasOwn(before,rel))await copyFile(path.join(root,'retry-report.json'),target,require('node:fs').constants.COPYFILE_EXCL);
+    if(await fileHash(target)!==before['retry-report.json'])fail('previous retry report history differs');
+    report.previousReport={path:rel,sha256:before['retry-report.json']};
+   }
    await write(path.join(stage,'retry-report.json'),report);
    readBundle(stage); // existing terrain/bundle validation, never regenerate ADTs
    await snapshot(stage,cancel); // reject symlink/special-file outputs before publish
@@ -250,4 +349,5 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
 function retryTerrainBundle(options){
  return createRetryRunner({preflight:require('./Metin2NativeAdapters').preflightMapTools,readBundle:require('./Metin2MapConvert').readBundle,publishBundle:require('./Metin2MapExport').publishCompletedBundle})(options);
 }
-module.exports={retryTerrainBundle,createRetryRunner,profileSha256,snapshot};
+module.exports={retryTerrainBundle,createRetryRunner,profileSha256,snapshot,inspectRetryBundle};
+if(require.main===module)auditCLI(process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=1;});

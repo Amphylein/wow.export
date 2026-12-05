@@ -1,7 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs/promises'),path=require('node:path'),os=require('node:os'),crypto=require('node:crypto');
-const {createRetryRunner,profileSha256,snapshot}=require('../src/js/3D/exporters/Metin2MapRetry');
+const {createRetryRunner,profileSha256,snapshot,inspectRetryBundle}=require('../src/js/3D/exporters/Metin2MapRetry');
 const {modelJobs}=require('../src/js/3D/exporters/Metin2MapAssets');
 const {readBundle,runConverter}=require('../src/js/3D/exporters/Metin2MapConvert');
 const {publishCompletedBundle}=require('../src/js/3D/exporters/Metin2MapExport');
@@ -138,4 +138,42 @@ test('symlink or junction to a bundle is rejected before any conversion',async()
  await assert.rejects(make()({...opts,bundleRoot:alias}),/symlinks or junctions/);
  assert.deepEqual(calls,[]);assert.deepEqual(await snapshot(root),before);
  await fs.unlink(alias).catch(async e=>{if(process.platform==='win32')await fs.rmdir(alias);else throw e;});
+}));
+
+test('read-only audit inventories verified outputs and source hints without approving anything',async()=>fixture(async({tmp,root,before,opts,calls})=>{
+ const log=path.join(tmp,'runtime.log'),settings=path.join(tmp,'config.json'),tool=path.join(tmp,'generator.exe');
+ await fs.writeFile(log,'[10:00:00] Loading local CASC build: example\n[10:00:01] Loaded user config: secret=do-not-output\n[10:00:02] Loading local CASC file 17 (model.m2)\n[10:00:03] Log pool overflow\n');
+ await fs.writeFile(settings,'{"metin2Scale":96,"secret":"do-not-output"}');await fs.writeFile(tool,'fixture tool');
+ const r=await inspectRetryBundle({bundleRoot:root,evidenceFiles:[{kind:'runtime-log',file:log},{kind:'settings',file:settings},{kind:'tool',file:tool}]});
+ assert.equal(r.approvalStatus,'NOT_APPROVED');assert.equal(r.canRetry,false);
+ assert.equal(r.bundle.converted,1);assert.equal(r.bundle.failed,2);
+ assert.deepEqual(r.verifiedOutputFiles,{gr2:1,amphycol:0,dds:1,noSourceCollision:1,terrainDDS:1});
+ assert.deepEqual(r.observedJobs.filter(j=>j.status==='failed').map(j=>j.key),['M2:18','M2:19']);
+ assert.ok(r.observedJobs.every(j=>j.sourceClosureStatus==='unverified'));
+ assert.equal(r.evidence[0].logIndex.anchors.find(a=>a.category==='casc-read').fileDataID,17);
+ assert.equal(r.evidence[0].logIndex.counts['log-loss'],1);assert.equal(r.evidence[2].sha256,sha('fixture tool'));
+ assert.ok(!JSON.stringify(r).includes('do-not-output'));assert.equal(r.approvalSha256,undefined);
+ assert.deepEqual(r.bundleSnapshot,before);assert.deepEqual(await snapshot(root),before);assert.deepEqual(calls,[]);
+ const cli=spawnSync(process.execPath,[require.resolve('../src/js/3D/exporters/Metin2MapRetry'),'--inspect',root,'--evidence','runtime-log',log],{encoding:'utf8'});
+ assert.equal(cli.status,0,cli.stderr);assert.equal(JSON.parse(cli.stdout).canRetry,false);
+ assert.deepEqual(await snapshot(root),before);
+}));
+test('audit rejects corrupt success hash and mismatched counts without modifying anything',async()=>fixture(async({root})=>{
+ const f=path.join(root,'objects','models','m2_17','model17_17.metin2.gr2');
+ await fs.writeFile(f,'tampered');const changed=await snapshot(root);
+ await assert.rejects(inspectRetryBundle({bundleRoot:root}),/GR2 hash mismatch/);
+ assert.deepEqual(await snapshot(root),changed);
+}));
+test('repeated homogeneous retry preserves previous report byte-for-byte; mixed producer history fails closed',async()=>fixture(async({root,opts,approved,make,before})=>{
+ const partial=await make()({...opts,convertModel:async(job,out,cfg,read)=>{await read(job.fileDataID);if(job.fileDataID===19)throw Error('still failed');await output(job,out);}});
+ const prior=await snapshot(partial.directory),previousReport=prior['retry-report.json'];
+ const nextApproval={...approved,files:prior},bytes=JSON.stringify(nextApproval);
+ const next={...opts,bundleRoot:partial.directory,approvalBytes:bytes,approvalSha256:sha(bytes)};
+ const mixed={...nextApproval,originalTools:{...pin,metricVersion:'unproven-previous-metric'},compatibilityApproval:'fixture reviewer'};
+ const mixedBytes=JSON.stringify(mixed);
+ await assert.rejects(make()({...next,approvalBytes:mixedBytes,approvalSha256:sha(mixedBytes)}),/per-asset producer history approval/);
+ const result=await make()(next),after=await snapshot(result.directory);
+ assert.equal(result.attempted,1);assert.equal(result.preserved,2);assert.equal(result.failed,0);
+ assert.equal(after['retry-history/'+previousReport+'.json'],previousReport);
+ assert.deepEqual(await snapshot(partial.directory),prior);assert.deepEqual(await snapshot(root),before);
 }));
