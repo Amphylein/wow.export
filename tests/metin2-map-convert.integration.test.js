@@ -184,3 +184,82 @@ test('scale 85 canonical bundle resamples geometry, placements, UV and padding w
   const second=path.join(f.ymir,'map_96');runConverter([...args,...models,'--out',second]);assert.equal(JSON.parse(fs.readFileSync(path.join(second,'wow-object-import.json'),'utf8')).installed[0].crc,obj.installed[0].crc);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('zero converted and positive converted but zero placed never publish; terrain-only remains explicit',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-map-zero-'));
+ try{
+  const f=fixture(root),args=['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir],models=['--ymir-root',f.ymir,'--property-dir',f.property];
+  const mf=path.join(f.bundle,'terrain-bundle.json'),ef=path.join(f.bundle,'objects','model-export.json'),inf=path.join(f.bundle,'objects','inventory.json');
+  const original=fs.readFileSync(mf),originalExport=fs.readFileSync(ef),originalInventory=fs.readFileSync(inf);
+  const m=JSON.parse(original),e=JSON.parse(originalExport);
+  m.modelExport.converted=0;m.modelExport.failed=1;e.converted=0;e.failed=1;e.assets[0].status='failed';
+  fs.writeFileSync(mf,JSON.stringify(m));fs.writeFileSync(ef,JSON.stringify(e));
+  const no=path.join(f.ymir,'zero_converted');
+  assert.equal(runConverter(['--inspect','--bundle',f.bundle]).capabilities.modelImportSupported,false);
+  assert.throws(()=>runConverter([...args,...models,'--out',no]),/No verified native models/);assert.equal(fs.existsSync(no),false);
+  const terrain=path.join(f.ymir,'terrain_only');runConverter([...args,'--out',terrain]);assert.equal(fs.existsSync(terrain),true);
+  const before=fs.readFileSync(path.join(terrain,'Setting.txt'));
+  fs.writeFileSync(mf,original);fs.writeFileSync(ef,originalExport);
+  const inventory=JSON.parse(originalInventory);inventory.placements[0].position[0]+=100000;
+  fs.writeFileSync(inf,JSON.stringify(inventory));
+  const outside=path.join(f.ymir,'zero_placed');
+  assert.throws(()=>runConverter([...args,...models,'--out',outside]),/zero verified object placements.*1 skipped/);assert.equal(fs.existsSync(outside),false);
+  assert.deepEqual(fs.readFileSync(path.join(terrain,'Setting.txt')),before);
+  assert.equal(fs.existsSync(path.join(f.ddsDir,'tree_17.dds')),false);
+  assert.equal(fs.readdirSync(f.property,{recursive:true}).some(n=>String(n).endsWith('.prb')),false);
+  assert.deepEqual(fs.readFileSync(ef),originalExport);
+  assert.throws(()=>runConverter([...args,...models,'--out',terrain]),/new directory/);assert.deepEqual(fs.readFileSync(path.join(terrain,'Setting.txt')),before);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('partial map has explicit incomplete result and retains verified placements',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-map-partial-'));
+ try{
+  const f=fixture(root),mf=path.join(f.bundle,'terrain-bundle.json'),inf=path.join(f.bundle,'objects','inventory.json'),ef=path.join(f.bundle,'objects','model-export.json');
+  const m=JSON.parse(fs.readFileSync(mf)),i=JSON.parse(fs.readFileSync(inf)),e=JSON.parse(fs.readFileSync(ef));
+  i.assets.push({type:'M2',fileDataID:18});i.placements.push({...i.placements[0],fileDataID:18,uniqueId:2});
+  m.objectInventory.assetCount=2;m.objectInventory.placementCount=2;m.modelExport.failed=1;
+  e.failed=1;e.assets.push({type:'M2',fileDataID:18,key:'M2:18:512',folder:'m2_18_s512',stem:'tree_18_s512',scaleRaw:512,scale:48,status:'failed',error:'native failure'});
+  fs.writeFileSync(mf,JSON.stringify(m));fs.writeFileSync(inf,JSON.stringify(i));fs.writeFileSync(ef,JSON.stringify(e));
+  const out=path.join(f.ymir,'partial'),result=runConverter(['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir,'--ymir-root',f.ymir,'--property-dir',f.property,'--out',out]);
+  assert.equal(result.incomplete,true);assert.match(result.message,/INCOMPLETE/);assert.equal(result.objectImport.placed,1);assert.equal(result.objectImport.skipped,1);
+  const persisted=JSON.parse(fs.readFileSync(path.join(out,'wow-import.json'),'utf8'));
+  assert.equal(persisted.incomplete,true);assert.equal(persisted.coverageStatusVersion,1);assert.deepEqual(persisted.objectCoverage,{placed:1,skipped:1,converted:1,failed:1});
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out,'wow-object-import.json'),'utf8')).incomplete,true);
+  assert.equal(runConverter(['--inspect','--bundle',f.bundle]).incomplete,true);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('legacy 633/12 metadata remains incomplete after reopen, including explicit terrain-only output',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-reopen-partial-'));
+ try{
+  const f=fixture(root),mf=path.join(f.bundle,'terrain-bundle.json'),m=JSON.parse(fs.readFileSync(mf));
+  m.modelExport.converted=633;m.modelExport.failed=12;delete m.incomplete;fs.writeFileSync(mf,JSON.stringify(m));
+  assert.equal(runConverter(['--inspect','--bundle',f.bundle]).incomplete,true);
+  m.coverageStatusVersion=1;m.incomplete=false;fs.writeFileSync(mf,JSON.stringify(m));
+  assert.equal(runConverter(['--inspect','--bundle',f.bundle]).incomplete,true);
+  const out=path.join(f.ymir,'explicit_terrain');runConverter(['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir,'--out',out]);
+  const report=JSON.parse(fs.readFileSync(path.join(out,'wow-import.json'),'utf8'));
+  assert.equal(report.sourceBundleIncomplete,true);assert.equal(report.objectImportRequested,false);assert.equal(report.incomplete,false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('large terrain-only publication has authoring-only report even without models',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-large-terrain-only-'));
+ try{
+  const f=fixture(root),raw=path.join(f.bundle,'raw'),sample=fs.readFileSync(path.join(raw,'kalimdor_0_0.adt')),tex=fs.readFileSync(path.join(raw,'kalimdor_0_0_tex0.adt'));
+  // 5x4 complete source ADTs => 10x8 native sectors at 96.
+  for(let y=0;y<4;y++)for(let x=0;x<5;x++){
+   if(!x&&!y)continue;
+   const bytes=Buffer.from(sample);
+   for(let p=0;p<bytes.length;){const n=bytes.readUInt32LE(p+4);if(bytes.toString('ascii',p,p+4)==='KNCM'){bytes.writeFloatLE(bytes.readFloatLE(p+8+104)-y*1600/3,p+8+104);bytes.writeFloatLE(bytes.readFloatLE(p+8+108)-x*1600/3,p+8+108);}p+=8+n;}
+   fs.writeFileSync(path.join(raw,'kalimdor_'+y+'_'+x+'.adt'),bytes);
+   fs.writeFileSync(path.join(raw,'kalimdor_'+y+'_'+x+'_tex0.adt'),tex);
+  }
+  const out=path.join(f.ymir,'large_terrain'),args=['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir];
+  const inspection=runConverter(['--inspect','--bundle',f.bundle]);
+  assert.equal(inspection.authoringOnly,true);assert.equal(inspection.capabilities.joltSizeSupported,false);
+  const result=runConverter([...args,'--out',out]);assert.equal(result.authoringOnly,true);assert.match(result.message,/AUTHORING ONLY/);assert.doesNotMatch(result.message,/objects installed/);
+  const report=JSON.parse(fs.readFileSync(path.join(out,'wow-import.json'),'utf8'));
+  assert.equal(report.authoringOnly,true);assert.equal(report.compiledJoltSupported,false);assert.equal(report.objectImportRequested,false);
+  assert.equal(fs.existsSync(path.join(out,'collision-bindings.json')),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});

@@ -3,7 +3,6 @@
 function assetExportProfile(config,env={}){
  const fail=msg=>{throw Error('Metin2 map models: '+msg);};
  if(config.metin2WriteGr2!==true||config.metin2WriteDDS!==true||config.metin2WriteAmphycol!==true||config.modelsExportTextures!==true||config.modelsExportAlpha!==true)fail('enable GR2, DDS, AMPHYCOL, model textures and alpha');
- if(!String(config.metin2Gr2ConverterPath||env.M2_GR2_CONVERTER||'').trim()||!String(config.metin2GeneratorPath||env.M2_AMPHYCOL_GENERATOR||'').trim()||!String(config.metin2TexconvPath||env.M2_TEXCONV||'').trim())fail('configure native GR2, collision generator and texconv paths');
  if(Number(config.metin2Scale)!==96||(config.metin2Pivot||'original')!=='original'||['X','Y','Z'].some(a=>Number(config['metin2Rotation'+a]??0)!==0))fail('set scale 96, original pivot and zero XYZ rotation');
  if(config.metin2IncludeDoodads||config.metin2MirrorDDS)fail('disable WMO doodad baking and automatic DDS mirror for staged map export');
  if(config.metin2WriteRig===true||config.metin2AnimateWmoDoodads===true||(config.metin2PlatformBone??-1)!==-1)fail('disable native rig, animated WMO doodads and platform collision split for static map export');
@@ -88,4 +87,9 @@ async function exportMapModels(inventory,{io,join,root,convert,hash=null,cancel=
  }
  return {version:objectScaling==='instance'?2:1,...(objectScaling==='instance'?{objectScaling:'instance'}:{}),scope:objectScaling==='instance'?'per-bundle canonical model IDs; original pivot; placement scale retained in inventory':'per-bundle unique model IDs and source scale variants; original pivot; no native placement',readyForNativePlacement:false,assets,converted:assets.filter(a=>a.status==='converted').length,failed:assets.filter(a=>a.status==='failed').length};
 }
-module.exports={assetExportProfile,modelJobs,checkModelReport,exportMapModels,instanceScale,scalingMode};
+// Counts work with both complete inventory objects and manifest summaries.
+function bundleCoverageIncomplete(model,inventory){
+ const count=v=>Array.isArray(v)?v.length:v??0;
+ return !!((model&&(model.failed>0||model.converted===0))||(inventory&&(count(inventory.unresolved)>0||count(inventory.conflicts)>0)));
+}
+module.exports={bundleCoverageIncomplete,assetExportProfile,modelJobs,checkModelReport,exportMapModels,instanceScale,scalingMode};

@@ -17,3 +17,10 @@ test('large import is opt-in and remains bounded; no implicit downgrade',()=>{
  assert.throws(()=>requireModelImport([8,8],96,null),/no native model/);
  assert.throws(()=>mapCapabilities([0,8],96,instance),/dimensions/);
 });
+
+test('zero converted model metadata disables model installation without disabling terrain',()=>{
+ const caps=mapCapabilities([8,8],96,{objectScaling:'instance',converted:0,failed:723});
+ assert.equal(caps.modelImportSupported,false);assert.match(caps.modelImportReasons.join(' '),/0 converted, 723 failed/);
+ assert.equal(caps.advancedTerrainSupported,true);
+ assert.throws(()=>requireModelImport([8,8],96,{converted:0,failed:723}),/No verified native models/);
+});

@@ -328,6 +328,7 @@ module.exports = {
 							<div v-for="liquid in mapCreatorLiquids" :key="liquid.id">ID {{liquid.id}}: {{liquid.flat}} flat, {{liquid.nonFlat}} sloped, {{liquid.invalidDimensions + liquid.empty}} other skipped</div>
 							<p v-if="!mapCreatorLiquids.length">No MH2O layers found.</p>
 							<p v-if="mapCreatorInspection.modelExport && mapCreatorInspection.modelExport.objectScaling === 'instance'">Native instance scaling: requires an object-scaling compatible WorldEditor/client and matching compiler. Do not open the resulting map in older builds.</p>
+							<p v-if="mapCreatorInspection.incomplete">INCOMPLETE source bundle; review inventory and model-export.json (if present).</p>
 							<p v-if="mapCreatorInspection.modelExport">Native models in bundle: {{mapCreatorInspection.modelExport.converted}} converted, {{mapCreatorInspection.modelExport.failed}} failed. Enable experimental installation below to place supported models.</p>
 						</div>
 						<label>Water IDs (blank = no water)</label>
@@ -822,14 +823,14 @@ module.exports = {
 			try {
 				const result = await exportTerrainBundle({
 					tiles, mapDir: selected_map_dir, includeObjectInventory, objectScaling,
-					convertModel: includeModels ? async (job, out) => {
+					convertModel: includeModels ? async (job, out, nativeConfig) => {
 						const data = await this.$core.view.casc.getFile(job.fileDataID);
 						if (job.type === 'M2') {
 							const exporter = new M2Exporter(data, [], job.fileDataID);
-							await exporter.exportAsOBJ(out, false, helper, [], true, job.scale);
+							await exporter.exportAsOBJ(out, false, helper, [], true, job.scale, nativeConfig);
 						} else {
 							const exporter = new WMOExporter(data, job.fileDataID);
-							await exporter.exportAsOBJ(out, helper, [], false, true, job.scale);
+							await exporter.exportAsOBJ(out, helper, [], false, true, job.scale, nativeConfig);
 						}
 					} : null,
 					outputRoot: ExportHelper.getExportPath(path.join('maps', selected_map_dir, 'metin2')),
@@ -845,12 +846,13 @@ module.exports = {
 				this.mapCreatorOpen=true;
 				this.mapCreatorInspection=null;
 				this.mapCreatorInspectedBundle='';
-				this.mapCreatorStatus='Bundle exported. Inspect it to create a map.'+(result.modelExport?' Models: '+result.modelExport.converted+' converted, '+result.modelExport.failed+' failed. See objects/model-export.json.':'');
+				this.mapCreatorStatus=(result.incomplete?'INCOMPLETE bundle: some requested objects or models are missing. Inspect reports before creating a partial map.':'Bundle exported. Inspect it to create a map.')+(result.modelExport?' Models: '+result.modelExport.converted+' converted, '+result.modelExport.failed+' failed. See objects/model-export.json.':'');
 				const stream = this.$core.openLastExportStream();
-				try { await stream?.writeLine('METIN2_TERRAIN:' + result.directory); }
+				try { if(!result.incomplete)await stream?.writeLine('METIN2_TERRAIN:' + result.directory); }
 				finally { stream?.close(); }
-				helper.mark(path.join(ExportHelper.getRelativeExport(result.directory), 'terrain-bundle.json'), true);
+				helper.mark(path.join(ExportHelper.getRelativeExport(result.directory), 'terrain-bundle.json'), !result.incomplete, result.incomplete?this.mapCreatorStatus:undefined);
 			} catch (e) {
+				this.mapCreatorStatus='Error: '+e.message;
 				helper.mark('Metin2 terrain', false, e.message, e.stack);
 			} finally { helper.finish(); }
 		},

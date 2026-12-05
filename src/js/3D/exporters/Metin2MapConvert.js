@@ -472,6 +472,7 @@ const fs=require("node:fs"),path=require("node:path");
 const {inspectDDS}=require("./Metin2DDSValidation");
 const {planObjectPositions}=require("./Metin2MapObjects");
 const {importNativeObjects}=require("./Metin2MapNativeObjects");
+const {bundleCoverageIncomplete}=require("./Metin2MapAssets");
 
 function readBundle(root){
  const manifest=JSON.parse(fs.readFileSync(path.join(root,"terrain-bundle.json"),"utf8"));
@@ -557,7 +558,9 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  const g=makeGrid(all,cm);
  const capabilities=mapCapabilities([g.countX,g.countY],cm,bundle?.manifest.modelExport);
  if(withModels)requireModelImport([g.countX,g.countY],cm,bundle.manifest.modelExport,largeMapAuthoring);
- const authoringOnly=withModels&&!capabilities.joltSizeSupported;
+ const authoringOnly=!capabilities.joltSizeSupported;
+ // Legacy manifests lack the marker; infer incomplete coverage from their counts.
+ const sourceBundleIncomplete=!!bundle&&(bundle.manifest.incomplete===true||bundleCoverageIncomplete(bundle.manifest.modelExport,bundle.manifest.objectInventory));
  const uvRefresh=bundle&&!bundle.manifest.textureUVScales?refreshLegacyTextureSet(bundle.setText,all,bundle.manifest.dds,mapping,bundle.manifest.texturePrefix):null;
  const setText=bundle?scaleTextureSet(uvRefresh?.text??bundle.setText,cm):null;
  const setChanged=bundle&&setText!==bundle.setText;
@@ -567,7 +570,7 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  const effectiveTextureSet=bundle?"textureset\\"+revisedName:null;
  if(inspect){
  const ids=readTextures?[...new Set(all.flatMap(c=>c.layers.map(l=>l.id)))].sort((a,b)=>a-b):[];
- const result={source:files,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,capabilities,sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],sourceMinHeight:g.minH,sourceMaxHeight:g.maxH,holesFilled:g.holes,textureFileDataIDs:ids,liquidSummary,...(bundle?{texturePrefix:bundle.manifest.texturePrefix,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,objectInventory:bundle.manifest.objectInventory||null,modelExport:bundle.manifest.modelExport||null}:{})};
+ const result={source:files,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,capabilities,authoringOnly,incomplete:sourceBundleIncomplete,sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],sourceMinHeight:g.minH,sourceMaxHeight:g.maxH,holesFilled:g.holes,textureFileDataIDs:ids,liquidSummary,...(bundle?{texturePrefix:bundle.manifest.texturePrefix,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,objectInventory:bundle.manifest.objectInventory||null,modelExport:bundle.manifest.modelExport||null}:{})};
  log(JSON.stringify(result,null,2));return result;}
  const output=path.resolve(out),source=template?path.resolve(template):null;
  if(fs.existsSync(output)||(source&&(output===source||output.startsWith(source+path.sep)||source.startsWith(output+path.sep))))throw Error("output must be a new directory outside template");
@@ -595,7 +598,7 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  }
  const parent=path.dirname(output);fs.mkdirSync(parent,{recursive:true});
  const stage=fs.mkdtempSync(path.join(parent,".wow-map-stage-")),createdAssets=[];
- let objectImport=null;
+ let objectImport=null,incomplete=false;
  try{
  // Template is deliberately user-created: retain native area/water/attr/shadow format.
  if(source)fs.cpSync(source,stage,{recursive:true,force:true});
@@ -617,7 +620,7 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(cm!==96){const file=path.join(dir,'attr.atr');fs.writeFileSync(file,paddingAttributes(fs.readFileSync(file),g,x,y));}
  const area=path.join(dir,"AreaProperty.txt");if(fs.existsSync(area)){const s=fs.readFileSync(area,"utf8");fs.writeFileSync(area,s.replace(/^(\s*AreaName\s+).*$/mi,(_,prefix)=>prefix+JSON.stringify(sector(x,y))).replace(/^(\s*NumWater\s+)\d+/mi,(m,prefix)=>water?prefix+water.count:m));}
  }
- fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:originalMinH,sourceMaxHeight:originalMaxH,verticalOrigin:g.minH,cmPerWowUnit:cm,...(cm!==96?{sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],paddingPolicy:'edge-clamped terrain; blocked painted attributes; no source objects or water'}:{}),zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,textureSet:effectiveTextureSet,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle?.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,liquidSummary,waterTypes,templateFree:!source,...(authoringOnly?{authoringOnly:true,compiledJoltSupported:false,authoringReason:"Map exceeds current 64-sector Jolt compiler limit"}:{}),limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]},null,2));
+ const importReport={version:1,source:files,mapSize:[g.countX,g.countY],sourceOrigin:[g.maxX,g.maxY],sourceMinHeight:originalMinH,sourceMaxHeight:originalMaxH,verticalOrigin:g.minH,cmPerWowUnit:cm,...(cm!==96?{sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],paddingPolicy:'edge-clamped terrain; blocked painted attributes; no source objects or water'}:{}),zOffsetCm:1000,heightScale:scale,holesFilled:g.holes,textureFileDataIDs:ids,textureMapping:mapping,textureSet:effectiveTextureSet,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle?.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,liquidSummary,waterTypes,templateFree:!source,...(authoringOnly?{authoringOnly:true,compiledJoltSupported:false,authoringReason:"Map exceeds current 64-sector Jolt compiler limit"}:{}),limitations:["water import opt-in; nonflat/unselected liquids skipped","holes filled","minimap/shadow not rebuilt","no server or Jolt artifacts generated"]};
  let plan=null;
  if(bundle?.objectInventory){
  plan=planObjectPositions(bundle.objectInventory,{sourceOrigin:[g.maxX,g.maxY],verticalOrigin:g.minH,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm});
@@ -633,12 +636,19 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  }else installBundleFile(bundle.setFile,path.join(setsDir,revisedName),createdAssets);
  if(withModels)objectImport=importNativeObjects({fs,path,hash:v=>require("node:crypto").createHash("sha256").update(v).digest("hex"),bundleRoot:bundle.root,inventory:bundle.objectInventory,metadata:bundle.manifest.modelExport,plan,ymirRoot:options["--ymir-root"],propertyRoot:options["--property-dir"],ddsDir,stage,output,texturePrefix:bundle.manifest.texturePrefix,created:createdAssets,installFile:installBundleFile,progress,warn:log,largeMapAuthoring});
  }
+ if(withModels&&(!objectImport||objectImport.placed===0)){
+ const reasons={};for(const p of objectImport?.skippedPlacements||[])reasons[p.reason]=(reasons[p.reason]||0)+1;
+ throw Error("Native model import requested but zero verified object placements; no map published. "+(objectImport?.skipped??0)+" skipped; "+bundle.manifest.modelExport.converted+" converted, "+bundle.manifest.modelExport.failed+" failed model jobs. Reasons: "+JSON.stringify(reasons)+". Inspect objects/model-export.json or explicitly select terrain-only.");
+ }
+ incomplete=withModels&&(sourceBundleIncomplete||objectImport.skipped>0||bundle.manifest.modelExport.failed>0);
+ // Persist final verified outcome before publication, not just the transient UI return.
+ fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({...importReport,coverageStatusVersion:1,incomplete,sourceBundleIncomplete,objectImportRequested:withModels,...(objectImport?{objectCoverage:{placed:objectImport.placed,skipped:objectImport.skipped,converted:bundle.manifest.modelExport.converted,failed:bundle.manifest.modelExport.failed}}:{})},null,2));
  if(fs.existsSync(output))throw Error("output already exists");
  fs.renameSync(stage,output);
  }catch(e){for(const dest of createdAssets.reverse())try{fs.unlinkSync(dest);}catch{}fs.rmSync(stage,{recursive:true,force:true});throw e;}
- const message="Created "+output+" ("+g.countX+"x"+g.countY+" sectors), "+g.holes+" chunks with filled holes. "+(authoringOnly?"AUTHORING ONLY: absolute-Z objects installed; Jolt/Playtest/server compilation not supported at this size. Open only in compatible WorldEditor for visual review.":"Rebuild derived data in WorldEditor.");
+ const message=(incomplete?"INCOMPLETE object coverage; created partial map ":"Created ")+output+" ("+g.countX+"x"+g.countY+" sectors), "+g.holes+" chunks with filled holes. "+(authoringOnly?"AUTHORING ONLY: Jolt/Playtest/server compilation not supported at this size. Open only in compatible WorldEditor for visual review.":"Rebuild derived data in WorldEditor.");
  log(message);
  if(!mapping)log("Height-only: template textures retained.");
- return {output,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm,holesFilled:g.holes,message,authoringOnly,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
+ return {output,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,sourceExtentCm:g.extentCm,holesFilled:g.holes,message,authoringOnly,incomplete,...(objectImport?{objectImport:{placed:objectImport.placed,skipped:objectImport.skipped,installed:objectImport.installed.length,duplicatePropertyCRCCount:objectImport.duplicatePropertyCRCs.length}}:{})};
 }
 module.exports={runConverter,selftest,readBundle,validateBundleTextureSet,chunks,parseRoot,parseTextures,makeGrid,at,nativeTiles,nativeHeight,nativeWater,paddingAttributes,scaleTextureSet,worldScale};

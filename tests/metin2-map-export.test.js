@@ -36,6 +36,7 @@ function fixture(outputRoot){
    const name='grass_123.dds';await fs.writeFile(path.join(work,name),'fake-dds');
    return {materials:[{...materials[0],gr2Texture:config.metin2TexturePrefix+'/'+name}],files:[name],details:[],roots:[],entries:[]};
   },
+  preflight:async config=>config, // synthetic texture converter fixture
   mirror:async()=>({enabled:false}),publish:async()=>{}
  }};
 }
@@ -133,5 +134,60 @@ test('failed final publication with existing destination preserves both director
   await assert.rejects(exportTerrainBundle(options),{code:'EEXIST'});
   assert.equal(await fs.readFile(path.join(final,'sentinel'),'utf8'),'existing');
   assert.equal(JSON.parse(await fs.readFile(path.join(stage,'terrain-bundle.json'),'utf8')).version,1);
+ }finally{await fs.rm(root,{recursive:true,force:true});}
+});
+
+test('native preflight fails before CASC reads or output directory creation',async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'wow-preflight-order-'));
+ try{
+  const output=path.join(root,'new-output'),{options,reads}=fixture(output);
+  delete options.preflight;
+  options.config.metin2TexconvPath=path.join(root,'missing.exe');
+  let wdtReads=0;options.casc.getFileByName=async()=>{wdtReads++;throw Error('unexpected CASC access');};
+  await assert.rejects(exportTerrainBundle(options),/texconv.*cannot use/);
+  assert.equal(wdtReads,0);assert.deepEqual(reads,[]);await assert.rejects(fs.lstat(output),{code:'ENOENT'});
+ }finally{await fs.rm(root,{recursive:true,force:true});}
+});
+function modelFixture(root,convert){
+ const {options}=fixture(root);
+ options.includeObjectInventory=true;options.objectScaling='instance';options.convertModel=convert;
+ Object.assign(options.config,{metin2WriteGr2:true,metin2WriteDDS:true,metin2WriteAmphycol:true,modelsExportTextures:true,modelsExportAlpha:true,metin2Scale:96});
+ options.WDTLoader=class{async load(){this.entries=[{rootADT:101,tex0ADT:102,obj0ADT:105},{rootADT:103,tex0ADT:104,obj0ADT:106}];}};
+ options.ADTLoader=class extends options.ADTLoader{loadObj(){this.models=[17,18].map(id=>({uniqueId:id,mmidEntry:id,scale:1024,flags:0,position:[1,2,3],rotation:[0,0,0]}));}};
+ return options;
+}
+async function verifiedFixture(job,out){
+ const stem=out.replace(/\.obj$/,'.metin2');
+ await fs.writeFile(stem+'.gr2','fixture');
+ await fs.writeFile(stem+'.collision.json',JSON.stringify({version:2,source:{type:job.type,fileDataID:job.fileDataID},units:'centimetres',axis:'Z-up',scale:96,pivotMode:'original',rotationDegreesXYZ:[0,0,0],gr2:{backend:'granny-sdk',nativeDecoder:'native-read-pass',roundtripGeometry:'pass',outputTriangles:1},collisionTriangles:0,amphycolWritten:false,dds:[]}));
+}
+test('all model jobs failed: no publish, complete diagnostic stage and old bundle preserved',async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'wow-zero-models-'));
+ try{
+  const old=path.join(root,'old');await fs.mkdir(old);await fs.writeFile(path.join(old,'sentinel'),'old');
+  const options=modelFixture(root,async()=>{throw Error('native failure');});
+  let published=0;options.publishBundle=async()=>{published++;};
+  let recovery;await assert.rejects(exportTerrainBundle(options),e=>{recovery=e.recoveryDirectory;return e.code==='NO_VERIFIED_MODELS'&&e.modelExport.failed===2;});
+  assert.equal(published,0);assert.equal(await fs.readFile(path.join(old,'sentinel'),'utf8'),'old');
+  const report=JSON.parse(await fs.readFile(path.join(recovery,'objects','model-export.json'),'utf8'));
+  assert.equal(report.converted,0);assert.equal(report.failed,2);
+  assert.ok(report.assets.every(a=>a.error==='native failure'));
+  assert.equal(JSON.parse(await fs.readFile(path.join(recovery,'terrain-bundle.json'),'utf8')).modelExport.failed,2);
+ }finally{await fs.rm(root,{recursive:true,force:true});}
+});
+test('partial model bundle retains successful model and reports incomplete; positive fixture complete',async()=>{
+ const root=await fs.mkdtemp(path.join(os.tmpdir(),'wow-partial-models-'));
+ try{
+  const calls=[];
+  const opts=modelFixture(root,async(job,out,cfg)=>{calls.push(cfg.metin2Gr2ConverterPath);if(job.fileDataID===18)throw Error('failed');await verifiedFixture(job,out);});
+  opts.preflight=async config=>Object.freeze({...config,metin2Gr2ConverterPath:'checked-path'});
+  const partial=await exportTerrainBundle(opts);
+  assert.deepEqual(calls,['checked-path','checked-path']);assert.equal(partial.incomplete,true);
+  const persisted=JSON.parse(await fs.readFile(path.join(partial.directory,'terrain-bundle.json'),'utf8'));
+  assert.equal(persisted.incomplete,true);assert.equal(persisted.coverageStatusVersion,1);
+  assert.deepEqual(partial.modelExport,{converted:1,failed:1});
+  assert.ok((await fs.readdir(path.join(partial.directory,'objects','models'))).includes('m2_17'));
+  const complete=await exportTerrainBundle(modelFixture(root,verifiedFixture));
+  assert.equal(complete.incomplete,false);assert.equal(JSON.parse(await fs.readFile(path.join(complete.directory,'terrain-bundle.json'),'utf8')).incomplete,false);assert.deepEqual(complete.modelExport,{converted:2,failed:0});
  }finally{await fs.rm(root,{recursive:true,force:true});}
 });

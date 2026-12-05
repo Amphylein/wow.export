@@ -717,11 +717,11 @@ class M2Exporter {
 	 * @param {ExportHelper} helper
 	 * @param {Array} fileManifest
 	 */
-	async exportAsOBJ(out, exportCollision = false, helper, fileManifest, metin2Profile = false, nativeScaleOverride = undefined) {
+	async exportAsOBJ(out, exportCollision = false, helper, fileManifest, metin2Profile = false, nativeScaleOverride = undefined, nativeConfigOverride = undefined) {
 		await this.m2.load();
 		const skin = await this.m2.getSkin(0);
 
-		const config = core.view.config;
+		const config = nativeConfigOverride ?? core.view.config;
 		if (metin2Profile && (this.posedVertices || this.equipmentModels?.length))
 			throw new Error('Metin2 static export requires bind pose and no equipment');
 		const exportMeta = core.view.config.exportM2Meta;

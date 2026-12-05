@@ -6,6 +6,7 @@
 const fs=require('fs');
 const fsp=fs.promises;
 const path=require('path');
+const os=require('node:os');
 const {createHash}=require('node:crypto');
 const {rootsFor,chooseTexture}=require('./Metin2TextureStore');
 const {execFile}=require('child_process');
@@ -63,7 +64,7 @@ async function prepareTextures(materials,directory,stem,temporary,config,cancel)
  }
  return {materials:out,files,details,roots,entries:[...claimed.values()].map(({name,entry})=>({name,entry}))};
 }
-async function writeGr2(input,output,report,materials,temporary,config,cancel,particles=[],meshMaterials=[],rig=null){
+async function writeGr2(input,output,report,materials,temporary,config,cancel,particles=[],meshMaterials=[],rig=null,timeout=600000){
  const native=String(config.metin2Gr2ConverterPath||process.env.M2_GR2_CONVERTER||'').trim();
  if(native){
   if(materials.some(m=>!m.gr2Texture?.toLowerCase().endsWith('.dds'))&&!config.metin2AllowNonDDS)
@@ -80,7 +81,7 @@ async function writeGr2(input,output,report,materials,temporary,config,cancel,pa
   cancel();
   const args=[input,table,output,report];
   if(rig){const rigFile=path.join(temporary,'gr2-rig.txt');await fsp.writeFile(rigFile,rig.text,'utf8');args.push(rigFile);}
-  await runTool(native,args,600000);
+  await runTool(native,args,timeout);
   const result=JSON.parse(await fsp.readFile(report,'utf8'));
   if(result.backend!=='granny-sdk'||result.nativeDecoder!=='native-read-pass'||result.nativeModel!=='pass'||result.staticStructure!=='pass'||result.roundtripGeometry!=='pass'||result.modelCount!==1||result.skeletonCount!==1||result.sourceTriangles!==result.outputTriangles||!Number.isSafeInteger(result.outputTriangles)||result.outputTriangles<=0)
    throw new Error('Native Granny SDK readback failed');
@@ -109,4 +110,78 @@ async function writeGr2(input,output,report,materials,temporary,config,cancel,pa
  cancel();
  return result;
 }
-module.exports={inspectDDS,gameTexturePath,ddsIdentity,prepareTextures,writeGr2,GR2_SCRIPT};
+// Map-only preflight: resolve exactly the config/env choices used by the native
+// adapters; an explicit invalid path is never replaced with an environment value.
+const MAP_TOOLS=[
+ ['metin2TexconvPath','M2_TEXCONV','texconv'],
+ ['metin2Gr2ConverterPath','M2_GR2_CONVERTER','native Granny GR2 converter'],
+ ['metin2GeneratorPath','M2_AMPHYCOL_GENERATOR','AMPHYCOL generator']
+];
+async function checkMapToolFile(file,label,{io=fsp,platform=process.platform,executable=true}={}){
+ if(typeof file!=='string'||!path.isAbsolute(file)||(executable&&platform==='win32'&&path.extname(file).toLowerCase()!=='.exe'))
+  throw Error(label+': select an absolute '+(executable?'executable':'file')+' path (Windows tools require .exe): '+String(file));
+ try{
+  const st=await io.stat(file);
+  if(!st.isFile()||st.size<=0)throw Error('not a nonempty regular file');
+  await io.access(file,executable&&platform!=='win32'?fs.constants.X_OK:fs.constants.R_OK);
+ }catch(e){const error=Error(label+': cannot use '+file+' ('+e.message+'). Check Metin2 settings and rebuild/install the required tool.',{cause:e});error.code=e.code;throw error;}
+ return file;
+}
+async function resolveMapTools(config,{includeModels=false,env=process.env,io=fsp,platform=process.platform}={}){
+ const effective={...config};
+ for(const [key,variable,label] of MAP_TOOLS.slice(0,includeModels?3:1)){
+  // Empty config is the existing "not set" state; whitespace-only and any
+  // other explicitly supplied invalid value must fail rather than fall back.
+  const explicit=config[key]!==undefined&&config[key]!==null&&config[key]!=='';
+  const raw=explicit?config[key]:env[variable];
+  const file=typeof raw==='string'?raw.trim():raw;
+  effective[key]=await checkMapToolFile(file,label+' ('+(explicit?key:variable)+')',{io,platform});
+ }
+ let validator=null;
+ if(includeModels){
+  if(platform==='win32')await checkMapToolFile(path.join(path.dirname(effective.metin2Gr2ConverterPath),'granny2_x64.dll'),'Granny runtime DLL beside converter',{io,platform,executable:false});
+  const candidate=path.join(path.dirname(effective.metin2GeneratorPath),platform==='win32'?'amphycol-converter.exe':'amphycol-converter');
+  try{await io.lstat(candidate);}
+  catch(e){if(e.code!=='ENOENT')throw e;return {config:Object.freeze(effective),validator};}
+  validator=await checkMapToolFile(candidate,'AMPHYCOL reader',{io,platform});
+ }
+ return {config:Object.freeze(effective),validator};
+}
+async function probeMapTools(config,{includeModels,validator,cancel=()=>{}}){
+ const dir=await fsp.mkdtemp(path.join(os.tmpdir(),'wow-metin2-preflight-'));
+ let tool='texconv';
+ try{
+  cancel();
+  const png=path.join(dir,'probe.png'),dds=path.join(dir,'probe.dds');
+  // Original synthetic 4x4 RGBA pixels, no game assets or external reads.
+  await fsp.writeFile(png,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR4nGOclmL0nwEJMDGgAcICAI7QAjMt//8cAAAAAElFTkSuQmCC','base64'));
+  for(const format of new Set(['BC3_UNORM',...(includeModels?[config.metin2DDSFormat||'BC3_UNORM']:[])])){
+   if(!['BC3_UNORM','B8G8R8A8_UNORM'].includes(format))throw Error('Unsupported DDS format: '+format);
+   await runTool(config.metin2TexconvPath,['-f',format,'-m','0','-o',dir,png],60000);
+   const info=inspectDDS(await fsp.readFile(dds),format);
+   if(info.width!==4||info.height!==4||info.mips!==3)throw Error('Unexpected DDS probe dimensions or mip count');
+   await fsp.unlink(dds);cancel();
+  }
+  if(!includeModels)return;
+  tool='native Granny GR2 converter';
+  const obj=path.join(dir,'probe.obj');
+  await fsp.writeFile(obj,'v -70 0 0\nv 70 0 0\nv 0 0 180\nvn 0 -1 0\nvt 0 0\nvt 1 0\nvt 0.5 1\ng fixture\nusemtl stone\nf 1/1/1 2/2/1 3/3/1\n');
+  await writeGr2(obj,path.join(dir,'probe.gr2'),path.join(dir,'gr2.json'),[{name:'stone',gr2Texture:'d:/ymir work/assets/probe.dds',textureSize:[4,4]}],dir,config,cancel,[],[],null,60000);
+  cancel();tool='AMPHYCOL generator';
+  const phys=path.join(dir,'probe.phys.obj'),col=path.join(dir,'probe.amphycol'),report=path.join(dir,'collision.json');
+  await fsp.writeFile(phys,'v 0 0 0\nv 100 0 0\nv 0 100 0\ng fixture\nf 1 2 3\n');
+  await runTool(config.metin2GeneratorPath,['exact',phys,col,report,'0.01'],60000);
+  const generated=JSON.parse(await fsp.readFile(report,'utf8'));
+  if(generated.source_triangles!==1||generated.output_triangles!==1||generated.within_budget!==true||(await fsp.readFile(col)).toString('ascii',0,8)!=='AMPHYCOL')throw Error('Exact collision probe failed validation');
+  if(validator){cancel();tool='AMPHYCOL reader';await runTool(validator,['validate',col],60000);}
+  cancel();
+ }catch(e){throw Error('Native map preflight failed ('+tool+'): '+e.message,{cause:e});}
+ finally{await fsp.rm(dir,{recursive:true,force:true});}
+}
+async function preflightMapTools(config,{includeModels=false,cancel=()=>{},env=process.env,io=fsp,platform=process.platform,probe=probeMapTools}={}){
+ cancel();
+ const resolved=await resolveMapTools(config,{includeModels,env,io,platform});
+ cancel();await probe(resolved.config,{includeModels,validator:resolved.validator,cancel});cancel();
+ return resolved.config;
+}
+module.exports={inspectDDS,gameTexturePath,ddsIdentity,prepareTextures,writeGr2,GR2_SCRIPT,preflightMapTools,resolveMapTools};
