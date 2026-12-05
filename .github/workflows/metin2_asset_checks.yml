@@ -1,7 +1,7 @@
 name: Metin2 asset export checks
 on:
   push:
-    branches: [feature/amphycol-export, develop]
+    branches: [feature/amphycol-export, develop, task/exp-008-native-preflight, task/exp-009-a-retry]
   workflow_dispatch:
 permissions:
   contents: read
@@ -40,7 +40,16 @@ jobs:
         with:
           bun-version: '1.3.5'
       - run: npm install -g node-gyp@latest
-      - run: bun install # upstream adm-zip lock revision is stale; regenerate in CI
+      - name: Install exact locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Verify clean dependency graph before packaging
+        shell: pwsh
+        run: |
+          git diff --exit-code -- package.json bun.lock
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency install modified the tracked lockfile' }
+          if (!(Test-Path .\node_modules\webp-wasm\webp_node_enc.wasm)) { throw 'webp-wasm encoder missing after frozen install' }
+          node --test tests/metin2-package-lock.test.js tests/metin2-map-worker-package.test.js
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency/worker package tests failed' }
       - run: bun build.js win-x64
       - uses: actions/upload-artifact@v7
         with:
