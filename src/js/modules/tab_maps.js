@@ -328,7 +328,7 @@ module.exports = {
 							<div v-for="liquid in mapCreatorLiquids" :key="liquid.id">ID {{liquid.id}}: {{liquid.flat}} flat, {{liquid.nonFlat}} sloped, {{liquid.invalidDimensions + liquid.empty}} other skipped</div>
 							<p v-if="!mapCreatorLiquids.length">No MH2O layers found.</p>
 							<p v-if="mapCreatorInspection.modelExport && mapCreatorInspection.modelExport.objectScaling === 'instance'">Native instance scaling: requires an object-scaling compatible WorldEditor/client and matching compiler. Do not open the resulting map in older builds.</p>
-							<p v-if="mapCreatorInspection.modelExport && (mapCreatorInspection.modelExport.failed > 0 || mapCreatorInspection.modelExport.converted === 0)">INCOMPLETE native model bundle; review model-export.json.</p>
+							<p v-if="mapCreatorInspection.incomplete">INCOMPLETE source bundle; review inventory and model-export.json (if present).</p>
 							<p v-if="mapCreatorInspection.modelExport">Native models in bundle: {{mapCreatorInspection.modelExport.converted}} converted, {{mapCreatorInspection.modelExport.failed}} failed. Enable experimental installation below to place supported models.</p>
 						</div>
 						<label>Water IDs (blank = no water)</label>

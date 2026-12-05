@@ -87,4 +87,9 @@ async function exportMapModels(inventory,{io,join,root,convert,hash=null,cancel=
  }
  return {version:objectScaling==='instance'?2:1,...(objectScaling==='instance'?{objectScaling:'instance'}:{}),scope:objectScaling==='instance'?'per-bundle canonical model IDs; original pivot; placement scale retained in inventory':'per-bundle unique model IDs and source scale variants; original pivot; no native placement',readyForNativePlacement:false,assets,converted:assets.filter(a=>a.status==='converted').length,failed:assets.filter(a=>a.status==='failed').length};
 }
-module.exports={assetExportProfile,modelJobs,checkModelReport,exportMapModels,instanceScale,scalingMode};
+// Counts work with both complete inventory objects and manifest summaries.
+function bundleCoverageIncomplete(model,inventory){
+ const count=v=>Array.isArray(v)?v.length:v??0;
+ return !!((model&&(model.failed>0||model.converted===0))||(inventory&&(count(inventory.unresolved)>0||count(inventory.conflicts)>0)));
+}
+module.exports={bundleCoverageIncomplete,assetExportProfile,modelJobs,checkModelReport,exportMapModels,instanceScale,scalingMode};

@@ -222,5 +222,44 @@ test('partial map has explicit incomplete result and retains verified placements
   fs.writeFileSync(mf,JSON.stringify(m));fs.writeFileSync(inf,JSON.stringify(i));fs.writeFileSync(ef,JSON.stringify(e));
   const out=path.join(f.ymir,'partial'),result=runConverter(['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir,'--ymir-root',f.ymir,'--property-dir',f.property,'--out',out]);
   assert.equal(result.incomplete,true);assert.match(result.message,/INCOMPLETE/);assert.equal(result.objectImport.placed,1);assert.equal(result.objectImport.skipped,1);
+  const persisted=JSON.parse(fs.readFileSync(path.join(out,'wow-import.json'),'utf8'));
+  assert.equal(persisted.incomplete,true);assert.equal(persisted.coverageStatusVersion,1);assert.deepEqual(persisted.objectCoverage,{placed:1,skipped:1,converted:1,failed:1});
+  assert.equal(JSON.parse(fs.readFileSync(path.join(out,'wow-object-import.json'),'utf8')).incomplete,true);
+  assert.equal(runConverter(['--inspect','--bundle',f.bundle]).incomplete,true);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('legacy 633/12 metadata remains incomplete after reopen, including explicit terrain-only output',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-reopen-partial-'));
+ try{
+  const f=fixture(root),mf=path.join(f.bundle,'terrain-bundle.json'),m=JSON.parse(fs.readFileSync(mf));
+  m.modelExport.converted=633;m.modelExport.failed=12;delete m.incomplete;fs.writeFileSync(mf,JSON.stringify(m));
+  assert.equal(runConverter(['--inspect','--bundle',f.bundle]).incomplete,true);
+  m.coverageStatusVersion=1;m.incomplete=false;fs.writeFileSync(mf,JSON.stringify(m));
+  assert.equal(runConverter(['--inspect','--bundle',f.bundle]).incomplete,true);
+  const out=path.join(f.ymir,'explicit_terrain');runConverter(['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir,'--out',out]);
+  const report=JSON.parse(fs.readFileSync(path.join(out,'wow-import.json'),'utf8'));
+  assert.equal(report.sourceBundleIncomplete,true);assert.equal(report.objectImportRequested,false);assert.equal(report.incomplete,false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('large terrain-only publication has authoring-only report even without models',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-large-terrain-only-'));
+ try{
+  const f=fixture(root),raw=path.join(f.bundle,'raw'),sample=fs.readFileSync(path.join(raw,'kalimdor_0_0.adt')),tex=fs.readFileSync(path.join(raw,'kalimdor_0_0_tex0.adt'));
+  // 5x4 complete source ADTs => 10x8 native sectors at 96.
+  for(let y=0;y<4;y++)for(let x=0;x<5;x++){
+   if(!x&&!y)continue;
+   const bytes=Buffer.from(sample);
+   for(let p=0;p<bytes.length;){const n=bytes.readUInt32LE(p+4);if(bytes.toString('ascii',p,p+4)==='KNCM'){bytes.writeFloatLE(bytes.readFloatLE(p+8+104)-y*1600/3,p+8+104);bytes.writeFloatLE(bytes.readFloatLE(p+8+108)-x*1600/3,p+8+108);}p+=8+n;}
+   fs.writeFileSync(path.join(raw,'kalimdor_'+y+'_'+x+'.adt'),bytes);
+   fs.writeFileSync(path.join(raw,'kalimdor_'+y+'_'+x+'_tex0.adt'),tex);
+  }
+  const out=path.join(f.ymir,'large_terrain'),args=['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir];
+  const inspection=runConverter(['--inspect','--bundle',f.bundle]);
+  assert.equal(inspection.authoringOnly,true);assert.equal(inspection.capabilities.joltSizeSupported,false);
+  const result=runConverter([...args,'--out',out]);assert.equal(result.authoringOnly,true);assert.match(result.message,/AUTHORING ONLY/);assert.doesNotMatch(result.message,/objects installed/);
+  const report=JSON.parse(fs.readFileSync(path.join(out,'wow-import.json'),'utf8'));
+  assert.equal(report.authoringOnly,true);assert.equal(report.compiledJoltSupported,false);assert.equal(report.objectImportRequested,false);
+  assert.equal(fs.existsSync(path.join(out,'collision-bindings.json')),false);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });

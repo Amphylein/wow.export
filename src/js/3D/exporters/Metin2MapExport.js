@@ -5,7 +5,7 @@ const {prepareTextures,preflightMapTools}=require('./Metin2NativeAdapters');
 const {mirrorDDS}=require('./Metin2DDSMirror');
 const {publishTextureIndex}=require('./Metin2TextureStore');
 const {sourcePlacements,buildObjectInventory}=require('./Metin2MapObjects');
-const {assetExportProfile,exportMapModels}=require('./Metin2MapAssets');
+const {assetExportProfile,exportMapModels,bundleCoverageIncomplete}=require('./Metin2MapAssets');
 
 function selection(tiles){
  const sorted=[...new Set(tiles)].sort((a,b)=>a-b);
@@ -149,12 +149,12 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   if(modelExport)await fs.writeFile(path.join(stage,'objects','model-export.json'),JSON.stringify(modelExport,null,2)+'\n',{flag:'wx'});
   await fs.writeFile(path.join(sets,label+'.txt'),set.text,{flag:'wx'});
   await fs.writeFile(path.join(stage,'texture-map.json'),JSON.stringify(set.mapping,null,2)+'\n',{flag:'wx'});
-  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,...(inventory?{objectInventory:{path:'objects/inventory.json',assetCount:inventory.assets.length,placementCount:inventory.placements.length,unresolved:inventory.unresolved.length,conflicts:inventory.conflicts.length}}:{}),...(modelExport?{modelExport:{path:'objects/model-export.json',converted:modelExport.converted,failed:modelExport.failed,...(modelExport.objectScaling?{objectScaling:modelExport.objectScaling}:{})}}:{}),limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No native object placement or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
+  const incomplete=bundleCoverageIncomplete(modelExport,inventory);
+  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,coverageStatusVersion:1,incomplete,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,...(inventory?{objectInventory:{path:'objects/inventory.json',assetCount:inventory.assets.length,placementCount:inventory.placements.length,unresolved:inventory.unresolved.length,conflicts:inventory.conflicts.length}}:{}),...(modelExport?{modelExport:{path:'objects/model-export.json',converted:modelExport.converted,failed:modelExport.failed,...(modelExport.objectScaling?{objectScaling:modelExport.objectScaling}:{})}}:{}),limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No native object placement or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
   await fs.rm(work,{recursive:true,force:true});
   // All bundle data and reports are written; keep the stage AND the
   // published texture references if final publication fails or is cancelled.
   completed=true;
-  const incomplete=!!modelExport&&(modelExport.failed>0||modelExport.converted===0||inventory.unresolved.length>0||inventory.conflicts.length>0);
   if(modelExport&&modelExport.converted===0){
    const error=Error('INCOMPLETE: no native models verified (0 converted, '+modelExport.failed+' failed). No bundle published. Terrain and model-export.json preserved for explicit terrain-only use or diagnosis: '+stage);
    error.code='NO_VERIFIED_MODELS';error.recoveryDirectory=stage;error.modelExport={converted:0,failed:modelExport.failed};throw error;

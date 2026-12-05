@@ -183,9 +183,11 @@ test('partial model bundle retains successful model and reports incomplete; posi
   opts.preflight=async config=>Object.freeze({...config,metin2Gr2ConverterPath:'checked-path'});
   const partial=await exportTerrainBundle(opts);
   assert.deepEqual(calls,['checked-path','checked-path']);assert.equal(partial.incomplete,true);
+  const persisted=JSON.parse(await fs.readFile(path.join(partial.directory,'terrain-bundle.json'),'utf8'));
+  assert.equal(persisted.incomplete,true);assert.equal(persisted.coverageStatusVersion,1);
   assert.deepEqual(partial.modelExport,{converted:1,failed:1});
   assert.ok((await fs.readdir(path.join(partial.directory,'objects','models'))).includes('m2_17'));
   const complete=await exportTerrainBundle(modelFixture(root,verifiedFixture));
-  assert.equal(complete.incomplete,false);assert.deepEqual(complete.modelExport,{converted:2,failed:0});
+  assert.equal(complete.incomplete,false);assert.equal(JSON.parse(await fs.readFile(path.join(complete.directory,'terrain-bundle.json'),'utf8')).incomplete,false);assert.deepEqual(complete.modelExport,{converted:2,failed:0});
  }finally{await fs.rm(root,{recursive:true,force:true});}
 });
