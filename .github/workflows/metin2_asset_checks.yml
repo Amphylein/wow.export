@@ -1,7 +1,7 @@
 name: Metin2 asset export checks
 on:
   push:
-    branches: [feature/amphycol-export, develop, task/exp-008-native-preflight, task/exp-009-a-retry]
+    branches: [feature/amphycol-export, develop, task/exp-008-native-preflight, task/exp-009-a-retry, task/exp-terrain-dds-alias]
   workflow_dispatch:
 permissions:
   contents: read
