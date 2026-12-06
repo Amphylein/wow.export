@@ -349,5 +349,5 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
 function retryTerrainBundle(options){
  return createRetryRunner({preflight:require('./Metin2NativeAdapters').preflightMapTools,readBundle:require('./Metin2MapConvert').readBundle,publishBundle:require('./Metin2MapExport').publishCompletedBundle})(options);
 }
-module.exports={retryTerrainBundle,createRetryRunner,profileSha256,snapshot,inspectRetryBundle};
+module.exports={retryTerrainBundle,createRetryRunner,profileSha256,snapshot,inspectRetryBundle,approvalRecord};
 if(require.main===module)auditCLI(process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=1;});

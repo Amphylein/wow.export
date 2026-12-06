@@ -33,8 +33,9 @@ class WMOExporter {
 	 * @param {BufferWrapper} data
 	 * @param {string|number} fileID
 	 */
-	constructor(data, fileID) {
-		this.wmo = new WMOLoader(data, fileID);
+	constructor(data, fileID, exportContext = null) {
+		this.exportContext = exportContext;
+		this.wmo = new WMOLoader(data, fileID, false, exportContext);
 	}
 
 	/**
@@ -62,8 +63,9 @@ class WMOExporter {
 	 * @returns {{ textureMap: Map, materialMap: Map, texture_buffers: Map, files_to_cleanup: Array }}
 	 */
 	async exportTextures(out, mtl = null, helper, raw = false, glbMode = false, metin2Profile = false) {
-		const config = core.view.config;
-		const casc = core.view.casc;
+		const config = this.exportContext?.config ?? core.view.config;
+		const casc = this.exportContext?.casc ?? core.view.casc;
+		const names = this.exportContext?.names ?? listfile;
 
 		const textureMap = new Map();
 		const materialMap = new Map();
@@ -116,7 +118,7 @@ class WMOExporter {
 				if (isClassic) {
 					// Classic, lookup fileDataID using file name.
 					fileName = this.wmo.textureNames[materialTexture];
-					fileDataID = listfile.getByFilename(fileName) ?? 0;
+					fileDataID = names.getByFilename(fileName) ?? 0;
 
 					// Remove all whitespace from exported textures due to MTL incompatibility.
 					if (config.removePathSpaces)
@@ -139,14 +141,14 @@ class WMOExporter {
 
 					// Attempt to get the file name if we don't already have it.
 					if (fileName === undefined)
-						fileName = listfile.getByID(fileDataID);
+						fileName = names.getByID(fileDataID);
 
 					// If we have a valid file name, use it for the material name.
 					if (!metin2Profile && fileName !== undefined) {
 						matName = 'mat_' + path.basename(fileName.toLowerCase(), '.blp');
 						
 						// Remove spaces from material name for MTL compatibility.
-						if (core.view.config.removePathSpaces)
+						if (config.removePathSpaces)
 							matName = matName.replace(/\s/g, '');
 					}
 
@@ -158,7 +160,7 @@ class WMOExporter {
 								fileName = ExportHelper.replaceExtension(fileName, '.png');
 						} else {
 							// Handle unknown files.
-							fileName = listfile.formatUnknownFile(texFile);
+							fileName = names.formatUnknownFile(texFile);
 						}
 
 						texPath = ExportHelper.getExportPath(fileName);
@@ -202,6 +204,7 @@ class WMOExporter {
 					if (!materialMap.has(i) && (!is_shader23 || materialTexture === material.texture2))
 						materialMap.set(i, matName);
 				} catch (e) {
+				if (this.exportContext) throw e;
 					log.write('Failed to export texture %d for WMO: %s', fileDataID, e.message);
 				}
 			}
@@ -364,8 +367,10 @@ class WMOExporter {
 			return;
 		}
 
-		const config = nativeConfigOverride ?? core.view.config;
-		const casc = core.view.casc;
+		const config = this.exportContext?.config ?? nativeConfigOverride ?? core.view.config;
+		const casc = this.exportContext?.casc ?? core.view.casc;
+		const names = this.exportContext?.names ?? listfile;
+		if(this.exportContext && (!metin2Profile || split_groups || config.metin2IncludeDoodads || config.metin2AnimateWmoDoodads || this.doodadSetMask))throw Error('Verified retry supports static native export only');
 		const obj = new OBJWriter(out);
 		obj.flip_uvs = true;
 		const mtl = new MTLWriter(ExportHelper.replaceExtension(out, '.mtl'));
@@ -444,7 +449,7 @@ class WMOExporter {
 		}
 
 		// Restrict to first UV layer if additional UV layers are not enabled.
-		if (!core.view.config.modelsExportUV2)
+		if (!config.modelsExportUV2)
 			maxLayerCount = Math.min(maxLayerCount, 1);
 
 		const vertsArray = new Array(nInd * 3);
@@ -526,9 +531,9 @@ class WMOExporter {
 			obj.setColorArray(colorsArray);
 
 		const csvPath = ExportHelper.replaceExtension(out, '_ModelPlacementInformation.csv');
-		if (config.overwriteFiles || !await generics.fileExists(csvPath)) {
-			const useAbsolute = core.view.config.enableAbsoluteCSVPaths;
-			const usePosix = core.view.config.pathFormat === 'posix';
+		if (!this.exportContext && (config.overwriteFiles || !await generics.fileExists(csvPath))) {
+			const useAbsolute = config.enableAbsoluteCSVPaths;
+			const usePosix = config.pathFormat === 'posix';
 			const outDir = path.dirname(out);
 			const csv = new CSVWriter(csvPath);
 			csv.addField('ModelFile', 'PositionX', 'PositionY', 'PositionZ', 'RotationW', 'RotationX', 'RotationY', 'RotationZ', 'ScaleFactor', 'DoodadSet', 'FileDataID');
@@ -561,11 +566,11 @@ class WMOExporter {
 					if (wmo.fileDataIDs) {
 						// Retail, use fileDataID and lookup the filename.
 						fileDataID = wmo.fileDataIDs[doodad.offset];
-						fileName = listfile.getByID(fileDataID);
+						fileName = names.getByID(fileDataID);
 					} else {
 						// Classic, use fileName and lookup the fileDataID.
 						fileName = wmo.doodadNames[doodad.offset];
-						fileDataID = listfile.getByFilename(fileName) || 0;
+						fileDataID = names.getByFilename(fileName) || 0;
 					}
 		
 					if (fileDataID > 0) {
@@ -575,11 +580,11 @@ class WMOExporter {
 								fileName = ExportHelper.replaceExtension(fileName, '.obj');
 							} else {
 								// Handle unknown files.
-								fileName = listfile.formatUnknownFile(fileDataID, '.obj');
+								fileName = names.formatUnknownFile(fileDataID, '.obj');
 							}
 
 							let m2Path;
-							if (core.view.config.enableSharedChildren)
+							if (config.enableSharedChildren)
 								m2Path = ExportHelper.getExportPath(fileName);
 							else
 								m2Path = ExportHelper.replaceFile(out, fileName);
@@ -591,10 +596,10 @@ class WMOExporter {
 								data.seek(0);
 								if (modelMagic == constants.MAGIC.MD21) {
 									const m2Export = new M2Exporter(data, undefined, fileDataID);
-									await m2Export.exportAsOBJ(m2Path, core.view.config.modelsExportCollision, helper);
+									await m2Export.exportAsOBJ(m2Path, config.modelsExportCollision, helper);
 								} else if (modelMagic == constants.MAGIC.M3DT) {
 									const m3Export = new M3Exporter(data, undefined, fileDataID);
-									await m3Export.exportAsOBJ(m2Path, core.view.config.modelsExportCollision, helper);
+									await m3Export.exportAsOBJ(m2Path, config.modelsExportCollision, helper);
 								}
 								
 								// Abort if the export has been cancelled.
@@ -641,10 +646,10 @@ class WMOExporter {
 		if (!mtl.isEmpty)
 			obj.setMaterialLibrary(path.basename(mtl.out));
 
-		await obj.write(config.overwriteFiles);
+		if (!this.exportContext) await obj.write(config.overwriteFiles);
 		fileManifest?.push({ type: 'OBJ', fileDataID: this.wmo.fileDataID, file: obj.out });
 
-		await mtl.write(config.overwriteFiles);
+		if (!this.exportContext) await mtl.write(config.overwriteFiles);
 		fileManifest?.push({ type: 'MTL', fileDataID: this.wmo.fileDataID, file: mtl.out });
 
 		if (metin2Profile) {
@@ -670,7 +675,7 @@ class WMOExporter {
 				for (const i of selected) {
 					if (helper.isCancelled()) return;
 					const instance = wmo.doodads[i];
-					const id = wmo.fileDataIDs ? wmo.fileDataIDs[instance.offset] : listfile.getByFilename(wmo.doodadNames[instance.offset]);
+					const id = wmo.fileDataIDs ? wmo.fileDataIDs[instance.offset] : names.getByFilename(wmo.doodadNames[instance.offset]);
 					if (!id) throw new Error('Missing doodad file ID for instance '+i);
 					if (!cache.has(id)) {
 						const data = await casc.getFile(id);
@@ -715,7 +720,7 @@ class WMOExporter {
 			for (const file of files) fileManifest?.push({ type: 'METIN2', fileDataID: wmo.fileDataID, file });
 		}
 
-		if (core.view.config.exportWMOMeta) {
+		if (config.exportWMOMeta && !this.exportContext) {
 			helper.clearCurrentTask();
 			helper.setCurrentTaskName(wmoName + ', writing meta data');
 
@@ -801,7 +806,7 @@ class WMOExporter {
 					textureCache.add(materialTexture);
 					textures.push({
 						fileDataID: materialTexture,
-						fileNameInternal: listfile.getByID(materialTexture),
+						fileNameInternal: names.getByID(materialTexture),
 						fileNameExternal: textureEntry?.matPathRelative,
 						mtlName: textureEntry?.matName
 					});

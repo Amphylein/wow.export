@@ -15,18 +15,20 @@ class WMOLoader {
 	 * @param {number|string} fileID File name or fileDataID
 	 * @param {boolean} [renderingOnly=false]
 	 */
-	constructor(data, fileID, renderingOnly = false) {
+	constructor(data, fileID, renderingOnly = false, exportContext = null) {
+		this.exportContext = exportContext;
+		const names = exportContext?.names ?? listfile;
 		this.data = data;
 		this.loaded = false;
 		this.renderingOnly = renderingOnly;
 
 		if (fileID !== undefined) {
 			if (typeof fileID === 'string') {
-				this.fileDataID = listfile.getByFilename(fileID);
+				this.fileDataID = names.getByFilename(fileID);
 				this.fileName = fileID;
 			} else {
 				this.fileDataID = fileID;
-				this.fileName = listfile.getByID(fileID);
+				this.fileName = names.getByID(fileID);
 			}
 		}
 	}
@@ -65,7 +67,7 @@ class WMOLoader {
 		if (!this.groups)
 			throw new Error('Attempted to obtain group from a root WMO.');
 
-		const casc = core.view.casc;
+		const casc = this.exportContext?.casc ?? core.view.casc;
 
 		let group = this.groups[index];
 		if (group)
@@ -77,7 +79,7 @@ class WMOLoader {
 		else
 			data = await casc.getFileByName(this.fileName.replace('.wmo', '_' + index.toString().padStart(3, '0') + '.wmo'));
 
-		group = this.groups[index] = new WMOLoader(data, undefined, this.renderingOnly);
+		group = this.groups[index] = new WMOLoader(data, undefined, this.renderingOnly, this.exportContext);
 		await group.load();
 
 		return group;

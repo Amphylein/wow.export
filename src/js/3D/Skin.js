@@ -11,15 +11,16 @@ const core = require('../core');
 const MAGIC_SKIN = 0x4E494B53;
 
 class Skin {
-	constructor(fileDataID) {
+	constructor(fileDataID, exportContext = null) {
+		this.exportContext = exportContext;
 		this.fileDataID = fileDataID;
-		this.fileName = listfile.getByIDOrUnknown(fileDataID, '.skin');
+		this.fileName = exportContext ? ('unknown/'+fileDataID+'.skin') : listfile.getByIDOrUnknown(fileDataID, '.skin');
 		this.isLoaded = false;
 	}
 
 	async load() {
 		try {
-			const data = await core.view.casc.getFile(this.fileDataID);
+			const data = await (this.exportContext?.casc ?? core.view.casc).getFile(this.fileDataID);
 
 			const magic = data.readUInt32LE();
 			if (magic !== MAGIC_SKIN)
