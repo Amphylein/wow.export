@@ -7,15 +7,24 @@ function plainAncestors(dir){for(let p=path.resolve(dir);;p=path.dirname(p)){con
 function readRegular(file){const s=lstat(file);if(!s)return null;if(!s.isFile()||s.isSymbolicLink())throw Error('Not a regular terrain DDS: '+file);return fs.readFileSync(file);}
 function planTerrainDDS(bundle,ddsDir,mapping,reserved=new Map()){
  plainAncestors(ddsDir);
- const claimed=new Set(),entries=[];
+ const claimed=new Set(),entries=[],existingNames=new Map();
+ if(lstat(ddsDir))for(const name of fs.readdirSync(ddsDir)){
+  const key=name.toLowerCase();
+  if(existingNames.has(key))throw Error('Case-colliding terrain destination entries: '+name);
+  existingNames.set(key,name);
+ }
  for(const entry of bundle.manifest.dds){
   const source=path.join(bundle.root,'dds',entry.file),bytes=readRegular(source);
   if(!bytes||hash(bytes)!==entry.sha256)throw Error('Bundle DDS changed during import: '+entry.file);
-  const old=readRegular(path.join(ddsDir,entry.file));
+  const existingName=existingNames.get(entry.file.toLowerCase());
+  const old=readRegular(path.join(ddsDir,existingName??entry.file));
+  const caseConflict=existingName!==undefined&&existingName!==entry.file;
   const blocked=reserved.has(entry.file.toLowerCase())&&reserved.get(entry.file.toLowerCase())!==entry.sha256;
-  const installedFile=(old&&!old.equals(bytes)||blocked)?aliasName(entry):entry.file;
+  const installedFile=(old&&!old.equals(bytes)||blocked||caseConflict)?aliasName(entry):entry.file;
   if(claimed.has(installedFile.toLowerCase())||reserved.has(installedFile.toLowerCase())&&reserved.get(installedFile.toLowerCase())!==entry.sha256)throw Error('Conflicting terrain DDS destination: '+installedFile);
   claimed.add(installedFile.toLowerCase());
+  const actualName=existingNames.get(installedFile.toLowerCase());
+  if(actualName!==undefined&&actualName!==installedFile)throw Error('Case-conflicting content-addressed terrain DDS: '+installedFile);
   const dest=readRegular(path.join(ddsDir,installedFile));
   if(dest&&!dest.equals(bytes))throw Error('Content-addressed terrain DDS conflict: '+installedFile);
   entries.push({sourceFileDataID:entry.sourceFileDataID,index:mapping[entry.sourceFileDataID],sourceFile:entry.file,installedFile,sha256:entry.sha256,width:entry.width,height:entry.height,mips:entry.mips,format:entry.format});
