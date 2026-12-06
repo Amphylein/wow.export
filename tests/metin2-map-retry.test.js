@@ -177,3 +177,16 @@ test('repeated homogeneous retry preserves previous report byte-for-byte; mixed 
  assert.equal(after['retry-history/'+previousReport+'.json'],previousReport);
  assert.deepEqual(await snapshot(partial.directory),prior);assert.deepEqual(await snapshot(root),before);
 }));
+
+test('unapproved tool hashes are rejected before native preflight executes',async()=>fixture(async({opts,make,calls})=>{
+ let probes=0;
+ await assert.rejects(make({hashTools:async()=>({...pin,metricVersion:'unapproved'}),preflight:async()=>{probes++;return config;}})(opts),/tool\/metric/);
+ assert.equal(probes,0);assert.deepEqual(calls,[]);
+}));
+test('installed model DDS inventory distinguishes identical, missing and fixed-binding conflicts read-only',async()=>fixture(async({tmp,root,before,converted})=>{
+ const d=path.join(tmp,'installed'),name=path.basename(converted.dds[0].file),src=path.join(root,'objects','models',...converted.dds[0].file.split('/'));await fs.mkdir(d);
+ let a=await inspectRetryBundle({bundleRoot:root,installedDDSDir:d});assert.equal(a.modelDDSConflicts[0].status,'MISSING');
+ await fs.copyFile(src,path.join(d,name));a=await inspectRetryBundle({bundleRoot:root,installedDDSDir:d});assert.equal(a.modelDDSConflicts[0].status,'IDENTICAL');
+ await fs.writeFile(path.join(d,name),'different');a=await inspectRetryBundle({bundleRoot:root,installedDDSDir:d});assert.equal(a.modelDDSConflicts[0].status,'FIXED_BINDING_CONFLICT');assert.equal(a.modelDDSConflicts[0].key,'M2:17');
+ assert.equal(await fs.readFile(path.join(d,name),'utf8'),'different');assert.deepEqual(await snapshot(root),before);assert.equal(a.canRetry,false);
+}));

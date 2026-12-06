@@ -192,7 +192,7 @@ async function inspectEvidence(input,cancel){
  if(await fileHash(file)!==digest)fail('evidence file changed during audit: '+file);
  return evidence;
 }
-async function inspectRetryBundle({bundleRoot,evidenceFiles=[],cancel=()=>{},progress=()=>{}}){
+async function inspectRetryBundle({bundleRoot,evidenceFiles=[],installedDDSDir=null,cancel=()=>{},progress=()=>{}}){
  const readBundle=require('./Metin2MapConvert').readBundle;
  const {root,before,manifest,inventory,mode,jobs,byKey,success,failed}=await inspectBundleContext(bundleRoot,readBundle,cancel);
  const modelRoot=path.join(root,'objects','models'),observedJobs=[];
@@ -215,28 +215,43 @@ async function inspectRetryBundle({bundleRoot,evidenceFiles=[],cancel=()=>{},pro
   item.sourceClosureStatus='unverified';
   observedJobs.push(item);
  }
+ const modelDDSConflicts=[];
+ if(installedDDSDir!==null){
+  if(!path.isAbsolute(installedDDSDir))fail('select absolute installed DDS directory');
+  for(let dir=path.resolve(installedDDSDir);;dir=path.dirname(dir)){
+   const st=await fs.lstat(dir);if(!st.isDirectory()||st.isSymbolicLink())fail('installed DDS path traverses symlink/junction');if(path.dirname(dir)===dir)break;
+  }
+  for(const item of observedJobs.filter(j=>j.status==='converted'))for(const d of item.assetHashes.dds){
+   cancel();const file=path.basename(d.file),dest=path.join(installedDDSDir,file);let stat;
+   try{stat=await fs.lstat(dest);}catch(e){if(e.code!=='ENOENT')throw e;}
+   if(!stat){modelDDSConflicts.push({key:item.key,file,expectedSha256:d.sha256,status:'MISSING'});continue;}
+   if(!stat.isFile()||stat.isSymbolicLink())fail('installed model DDS not regular: '+dest);
+   const actualSha256=await fileHash(dest);modelDDSConflicts.push({key:item.key,file,expectedSha256:d.sha256,actualSha256,status:actualSha256===d.sha256?'IDENTICAL':'FIXED_BINDING_CONFLICT'});
+  }
+ }
  const evidence=[];
  for(const file of evidenceFiles){cancel();evidence.push(await inspectEvidence(file,cancel));}
  if(!same(await snapshot(root,cancel),before))fail('original bundle changed during audit');
  return {version:1,kind:'retry-provenance-audit',approvalStatus:'NOT_APPROVED',canRetry:false,
   bundle:{directory:root,mapDir:manifest.mapDir,texturePrefix:manifest.texturePrefix,objectScaling:mode,converted:success.length,failed:failed.length,incomplete:manifest.incomplete===true||bundleCoverageIncomplete(manifest.modelExport,inventory),hasPriorRetryReport:Object.hasOwn(before,'retry-report.json')},
-  verifiedOutputFiles:{gr2,amphycol,dds,noSourceCollision,terrainDDS:manifest.dds.length},bundleSnapshot:before,observedJobs,evidence,
+  verifiedOutputFiles:{gr2,amphycol,dds,noSourceCollision,terrainDDS:manifest.dds.length},bundleSnapshot:before,observedJobs,evidence,...(installedDDSDir===null?{}:{modelDDSConflicts}),
   missingHistoricalProof:['original exact source build/product/root and encoding identity','original effective options and producer source commit','original native binaries, Granny SDK and collision metric pins','complete historical decoded CASC dependency hashes for every job','independent INT review and approved evidence digest'],
   notes:['Output hashes verify existing bytes, not historical source identity.','Log anchors are line references only; startup settings and current tool hashes do not prove export-time settings.','No converter, CASC read, retry, or publication was performed.']};
 }
 async function auditCLI(argv){
- if(argv[0]!=='--inspect'||!argv[1])throw Error('Usage: node Metin2MapRetry.js --inspect <bundle> [--evidence <kind> <file>] ...');
- const evidenceFiles=[];
- for(let i=2;i<argv.length;i+=3){
-  if(argv[i]!=='--evidence'||!argv[i+1]||!argv[i+2])throw Error('Expected --evidence <kind> <file>');
-  evidenceFiles.push({kind:argv[i+1],file:argv[i+2]});
+ if(argv[0]!=='--inspect'||!argv[1])throw Error('Usage: node Metin2MapRetry.js --inspect <bundle> [--installed-dds <dir>] [--evidence <kind> <file>] ...');
+ const evidenceFiles=[];let installedDDSDir=null;
+ for(let i=2;i<argv.length;){
+  if(argv[i]==='--installed-dds'&&argv[i+1]&&installedDDSDir===null){installedDDSDir=argv[i+1];i+=2;continue;}
+  if(argv[i]!=='--evidence'||!argv[i+1]||!argv[i+2])throw Error('Expected --evidence <kind> <file> or --installed-dds <dir>');
+  evidenceFiles.push({kind:argv[i+1],file:argv[i+2]});i+=3;
  }
- const report=await inspectRetryBundle({bundleRoot:argv[1],evidenceFiles});
+ const report=await inspectRetryBundle({bundleRoot:argv[1],evidenceFiles,installedDDSDir});
  process.stdout.write(JSON.stringify(report,null,2)+'\n');
 }
 // Factory only for test/integration dependency injection. Production entry
 // always uses the established preflight, bundle reader and publication helper.
-function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPins,copyFile=fs.copyFile}){
+function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPins,copyFile=fs.copyFile,resolveTools=async config=>config}){
  return async function retryTerrainBundle({bundleRoot,approvalBytes,approvalSha256,sourceBuild,producerIdentity,config,readSource,convertModel,cancel=()=>{},progress=()=>{}}){
   cancel();
   const approved=approvalRecord(approvalBytes,approvalSha256);
@@ -258,8 +273,11 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
   }
   const deps=jobDependencies(approved.jobs,jobs);
   progress('Checking native retry tools',0,1);
-  const effective=immutableJSON(await preflight({...requested},{includeModels:true,cancel}));
-  if(profileSha256(effective)!==approved.profileSha256||!same(await hashTools(effective,producerIdentity),approved.retryTools))fail('effective tool/metric/SDK/profile pin mismatch');
+  // Resolve and hash the pinned tools BEFORE executing any native probe.
+  const resolved=immutableJSON(await resolveTools({...requested},{includeModels:true,cancel}));
+  if(profileSha256(resolved)!==approved.profileSha256||!same(await hashTools(resolved,producerIdentity),approved.retryTools))fail('effective tool/metric/SDK/profile pin mismatch');
+  const effective=immutableJSON(await preflight({...resolved},{includeModels:true,cancel}));
+  if(!same(effective,resolved)||!same(await hashTools(effective,producerIdentity),approved.retryTools))fail('native tool identity changed during preflight');
   const modelRoot=path.join(root,'objects','models');
   for(const job of success){cancel();await verifyAsset(modelRoot,job,byKey.get(job.key),manifest.texturePrefix);}
   let n=0;
@@ -347,7 +365,7 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
  };
 }
 function retryTerrainBundle(options){
- return createRetryRunner({preflight:require('./Metin2NativeAdapters').preflightMapTools,readBundle:require('./Metin2MapConvert').readBundle,publishBundle:require('./Metin2MapExport').publishCompletedBundle})(options);
+ return createRetryRunner({preflight:require('./Metin2NativeAdapters').preflightMapTools,resolveTools:async(config,options)=>(await require('./Metin2NativeAdapters').resolveMapTools(config,options)).config,readBundle:require('./Metin2MapConvert').readBundle,publishBundle:require('./Metin2MapExport').publishCompletedBundle})(options);
 }
 module.exports={retryTerrainBundle,createRetryRunner,profileSha256,snapshot,inspectRetryBundle,approvalRecord};
 if(require.main===module)auditCLI(process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=1;});

@@ -320,6 +320,7 @@ module.exports = {
 							<p>{{retryAudit.bundle.converted}} verified successful | {{retryAudit.bundle.failed}} failed</p>
 							<p>Provenance: {{retryApproved?'Approved evidence checked; native/source verification still required':'NOT APPROVED'}}</p>
 							<p v-if="!retryApproved">Historical source, options, tool and dependency proof required.</p>
+							<details v-if="retryAudit.bundle.failed"><summary>Failed model jobs</summary><p v-for="job in retryAudit.observedJobs.filter(j=>j.status==='failed')" :key="job.key" style="overflow-wrap:anywhere;">{{job.key}}: {{job.error}}</p></details>
 							<label>INT-approved evidence JSON (absolute file path)</label>
 							<input type="text" v-model="retryEvidence" @input="retryApproved=false"/>
 							<label>Independently recorded INT SHA-256</label>
@@ -487,7 +488,7 @@ module.exports = {
 			this.retryBusy=true;this.retryCancelled=false;this.retryRevision='';this.$core.view.isBusy++;
 			try{
 				const result=await retryFromHost(await this.retry_options());this.retryRevision=result.directory;
-				this.retryStatus=(result.incomplete?'INCOMPLETE revision':'Verified revision')+': '+result.preserved+' preserved, '+result.attempted+' attempted, '+(result.converted-result.preserved)+' recovered, '+result.failed+' failed. '+result.directory;
+				this.retryStatus=(result.incomplete?'INCOMPLETE revision':'Verified revision')+': '+result.preserved+' preserved, '+result.attempted+' attempted, '+(result.converted-result.preserved)+' recovered, '+result.failed+' failed. '+result.directory+' | Details: retry-report.json';
 			}catch(e){this.retryStatus='Error: '+e.message;}
 			finally{this.retryApproved=false;this.retryBusy=false;this.$core.view.isBusy--;}
 		},

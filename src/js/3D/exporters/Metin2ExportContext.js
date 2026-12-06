@@ -40,7 +40,8 @@ async function verifyHostApproval({bundleRoot,approvalBytes,approvalSha256,confi
  const cfg=freeze(clone(config));
  if(profileSha256(cfg)!==approval.profileSha256)throw fail('current effective options differ from approved original');
  if(!path.isAbsolute(artifactPath)||hash(await fs.readFile(artifactPath))!==approval.host.artifactSha256)throw fail('running packaged app artifact differs from approved producer');
- matchSource(casc,approval.host.source);
+ const active=matchSource(casc,approval.host.source);
+ if(approval.sourceBuild!==active.product+':'+active.buildKey)throw fail('sourceBuild must match approved product:buildKey');
  const audit=await inspectRetryBundle({bundleRoot,cancel});
  const a=audit.bundleSnapshot,b=approval.files;
  if(Object.keys(a).length!==Object.keys(b).length||Object.keys(a).some(k=>a[k]!==b[k]))throw fail('bundle differs from independently approved evidence');
