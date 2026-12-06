@@ -190,3 +190,39 @@ test('installed model DDS inventory distinguishes identical, missing and fixed-b
  await fs.writeFile(path.join(d,name),'different');a=await inspectRetryBundle({bundleRoot:root,installedDDSDir:d});assert.equal(a.modelDDSConflicts[0].status,'FIXED_BINDING_CONFLICT');assert.equal(a.modelDDSConflicts[0].key,'M2:17');
  assert.equal(await fs.readFile(path.join(d,name),'utf8'),'different');assert.deepEqual(await snapshot(root),before);assert.equal(a.canRetry,false);
 }));
+
+test('host approval checks independent digest, exact packaged artifact, source, options and snapshot before reads',async()=>fixture(async({tmp,root,opts,approved,before})=>{
+ const {verifyHostApproval}=require('../src/js/3D/exporters/Metin2ExportContext');
+ const artifact=path.join(tmp,'app.js');await fs.writeFile(artifact,'fixture packaged app');
+ const source={buildKey:'fixture-build-key',buildName:'fixture-build',product:'wow',locale:2,root:'root-key',encoding:'encoding-key'},calls=[];
+ const casc={getBuildKey:()=>source.buildKey,getBuildName:()=>source.buildName,build:{Product:source.product},locale:source.locale,buildConfig:{root:source.root,encoding:source.encoding},getFile:async(...a)=>{calls.push(a);throw Error('no reads during approval');}};
+ const evidence={...approved,sourceBuild:source.product+':'+source.buildKey,host:{source,artifactSha256:sha('fixture packaged app'),names:[17,18,19].map(id=>({id,name:'model'+id+'.m2'}))}},bytes=JSON.stringify(evidence);
+ const o={...opts,artifactPath:artifact,casc,approvalBytes:bytes,approvalSha256:sha(bytes)};
+ const v=await verifyHostApproval(o);assert.equal(v.audit.bundle.converted,1);assert.equal(v.audit.canRetry,false);
+ await assert.rejects(verifyHostApproval({...o,approvalSha256:'0'.repeat(64)}),/approved evidence digest/);
+ await assert.rejects(verifyHostApproval({...o,config:{...opts.config,metin2DDSFormat:'B8G8R8A8_UNORM'}}),/options differ/);
+ casc.locale=4;await assert.rejects(verifyHostApproval(o),/locale/);casc.locale=2;
+ await fs.writeFile(artifact,'different app');await assert.rejects(verifyHostApproval(o),/packaged app artifact/);
+ assert.deepEqual(calls,[]);assert.deepEqual(await snapshot(root),before);
+}));
+test('actual host runner enforces strict CASC calls and uses only failed model adapters in a new revision',async()=>fixture(async({tmp,root,opts,approved,make,before})=>{
+ const {createHostRetryRunner}=require('../src/js/3D/exporters/Metin2ExportContext');
+ const artifact=path.join(tmp,'app.js');await fs.writeFile(artifact,'fixture packaged app');
+ const source={buildKey:'fixture-build-key',buildName:'fixture-build',product:'wow',locale:2,root:'root-key',encoding:'encoding-key'},calls=[],jobs=[],progress=[];
+ const casc={getBuildKey:()=>source.buildKey,getBuildName:()=>source.buildName,build:{Product:source.product},locale:source.locale,buildConfig:{root:source.root,encoding:source.encoding},
+  getFile:async(...a)=>{calls.push(a);assert.deepEqual(a.slice(1),[false,true,false,false]);return {raw:Buffer.from('source '+a[0])};}};
+ const evidence={...approved,sourceBuild:source.product+':'+source.buildKey,host:{source,artifactSha256:sha('fixture packaged app'),names:[17,18,19].map(id=>({id,name:'model'+id+'.m2'}))}},bytes=JSON.stringify(evidence);
+ const runner=createHostRetryRunner(make());
+ const createM2=(data,id,context)=>({exportAsOBJ:async(out,collision,helper,manifest,native,scale,config)=>{
+  assert.equal(data.toString(),'source '+id);assert.equal(native,true);assert.equal(collision,false);
+  assert.ok(Object.isFrozen(context.config));assert.equal(context.config.metin2Scale,96);
+  const dependency=await context.casc.getFileByName('MODEL'+id+'.M2');assert.equal(dependency.toString(),'source '+id);
+  jobs.push(id);await output({type:'M2',fileDataID:id,key:'M2:'+id,folder:'m2_'+id,stem:'model'+id+'_'+id,scaleRaw:1024,scale},out);
+ }});
+ const o={...opts,artifactPath:artifact,casc,approvalBytes:bytes,approvalSha256:sha(bytes),createM2,createWMO:()=>{throw Error('unexpected WMO');},wrap:b=>b,progress:(...a)=>progress.push(a)};
+ const result=await runner(o);assert.deepEqual(jobs,[18,19]);assert.equal(result.attempted,2);assert.equal(result.preserved,1);assert.equal(result.converted,3);assert.equal(result.failed,0);
+ assert.ok(calls.some(a=>a[0]===17));assert.ok(progress.some(a=>a[0]==='Processed failed model jobs'&&a[1]===2&&a[2]===2));assert.deepEqual(await snapshot(root),before);
+ assert.equal(readBundle(result.directory).manifest.modelExport.converted,3);
+ const bad={...o,createM2:(data,id,context)=>({exportAsOBJ:async()=>{try{await context.casc.getFileByName('not-approved.blp');}catch{}}})};
+ await assert.rejects(runner(bad),/unapproved named read/);assert.deepEqual(await snapshot(root),before);
+}));

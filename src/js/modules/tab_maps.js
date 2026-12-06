@@ -463,8 +463,10 @@ module.exports = {
 		async retry_options(){
 			const bundleRoot=this.mapCreator.bundle.trim();
 			if(!path.isAbsolute(bundleRoot)||!path.isAbsolute(this.retryEvidence.trim()))throw Error('Select absolute bundle and evidence paths');
-			const artifactPath=path.join(constants.INSTALL_PATH,'src','app.js');
-			return {bundleRoot,approvalBytes:await retryFS.readFile(this.retryEvidence.trim()),approvalSha256:this.retryDigest.trim().toLowerCase(),config:this.$core.view.config,casc:this.$core.view.casc,artifactPath,cancel:()=>this.retry_cancel(),
+			if(!BUILD_RELEASE)throw Error('Use an independently approved packaged exporter build for native retry');
+			const artifactPath=path.join(constants.INSTALL_PATH,...(process.platform==='darwin'?['app.js']:['src','app.js']));
+			const config=JSON.parse(JSON.stringify(this.$core.view.config)),casc=this.$core.view.casc;
+			return {bundleRoot,approvalBytes:await retryFS.readFile(this.retryEvidence.trim()),approvalSha256:this.retryDigest.trim().toLowerCase(),config,casc,artifactPath,cancel:()=>this.retry_cancel(),
 			 progress:(name,done,total)=>{this.retryStatus=name+' '+done+'/'+total;},wrap:bytes=>new RetryBuffer(bytes),
 			 createM2:(data,id,context)=>new M2Exporter(data,[],id,context),createWMO:(data,id,context)=>new WMOExporter(data,id,context)};
 		},

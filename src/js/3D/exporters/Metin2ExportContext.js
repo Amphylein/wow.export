@@ -37,8 +37,9 @@ function matchSource(casc,expected){
 async function verifyHostApproval({bundleRoot,approvalBytes,approvalSha256,config,casc,artifactPath,cancel=()=>{}}){
  const approval=approvalRecord(approvalBytes,approvalSha256);
  if(!approval.host||!Array.isArray(approval.host.names)||!approval.host.source||!(/^[a-f0-9]{64}$/.test(approval.host.artifactSha256??'')))throw fail('INT-approved host artifact, source and name decisions required');
+ if(profileSha256(config)!==approval.profileSha256)throw fail('current effective options differ from approved original');
  const cfg=freeze(clone(config));
- if(profileSha256(cfg)!==approval.profileSha256)throw fail('current effective options differ from approved original');
+ if(profileSha256(cfg)!==approval.profileSha256)throw fail('effective options are not stable JSON');
  if(!path.isAbsolute(artifactPath)||hash(await fs.readFile(artifactPath))!==approval.host.artifactSha256)throw fail('running packaged app artifact differs from approved producer');
  const active=matchSource(casc,approval.host.source);
  if(approval.sourceBuild!==active.product+':'+active.buildKey)throw fail('sourceBuild must match approved product:buildKey');
@@ -48,7 +49,8 @@ async function verifyHostApproval({bundleRoot,approvalBytes,approvalSha256,confi
  if(!audit.bundle.converted||!audit.bundle.failed)throw fail('bundle has no eligible retry subset');
  return {approval,audit,config:cfg};
 }
-async function retryFromHost(options){
+function createHostRetryRunner(runRetry=retryTerrainBundle){
+ return async function retryFromHost(options){
  const {casc,cancel=()=>{},progress=()=>{},createM2,createWMO,wrap}=options;
  const verified=await verifyHostApproval(options),{approval,config}=verified;
  const readSource=async id=>{
@@ -60,7 +62,7 @@ async function retryFromHost(options){
  };
  let attempted=0;
  const helper=Object.freeze({isCancelled:()=>{cancel();return false;},setCurrentTaskName:()=>{},setCurrentTaskMax:()=>{},setCurrentTaskValue:()=>{},clearCurrentTask:()=>{}});
- return retryTerrainBundle({...options,config,sourceBuild:approval.sourceBuild,producerIdentity:{exporterCommit:approval.retryTools.exporterCommit,metricVersion:approval.retryTools.metricVersion,grannyVersion:approval.retryTools.grannyVersion},readSource,
+ return runRetry({...options,config,sourceBuild:approval.sourceBuild,producerIdentity:{exporterCommit:approval.retryTools.exporterCommit,metricVersion:approval.retryTools.metricVersion,grannyVersion:approval.retryTools.grannyVersion},readSource,
   convertModel:async(job,out,effective,readVerifiedSource)=>{
    const context=createExportContext({config:effective,dependencies:approval.jobs[job.key],names:approval.host.names,readVerifiedSource,wrap,cancel});
    try{
@@ -70,5 +72,7 @@ async function retryFromHost(options){
     else throw fail('unsupported model type');
    }finally{context.assertVerified();progress('Processed failed model jobs',++attempted,verified.audit.bundle.failed);}
   }});
+ };
 }
-module.exports={createExportContext,verifyHostApproval,retryFromHost,matchSource};
+const retryFromHost=createHostRetryRunner();
+module.exports={createExportContext,verifyHostApproval,retryFromHost,matchSource,createHostRetryRunner};
