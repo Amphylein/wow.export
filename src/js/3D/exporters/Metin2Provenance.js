@@ -19,11 +19,12 @@ const roles=new Set(['root','skin','wmo-group','texture','animation','wdt','adt-
 const profileScope='metin2-static-map-v1';
 const optionKeys=('metin2Scale metin2IncludeDoodads metin2WritePreview metin2WriteGr2 metin2PreserveFx metin2AnimateUV metin2AnimateColor metin2Billboards metin2Particles metin2WriteRig metin2AnimateWmoDoodads metin2PlatformBone metin2PlatformClip metin2PlatformWhole metin2WriteDDS metin2DDSFormat metin2TexconvPath metin2Gr2ConverterPath metin2GeneratorPath metin2TexturePrefix metin2MirrorDDS metin2DDSMirrorDirectory metin2AllowNonDDS metin2RotationX metin2RotationY metin2RotationZ metin2Pivot metin2PivotX metin2PivotY metin2PivotZ metin2WriteAmphycol modelsExportTextures modelsExportAlpha modelsExportUV2 modelsExportCollision modelsExportWMOGroups modelsExportSkin modelsExportSkel modelsExportBone modelsExportAnim modelsExportAnimations exportM2Bones exportM2Meta exportWMOMeta overwriteFiles pathFormat removePathSpaces enableSharedChildren enableSharedTextures enableAbsoluteCSVPaths').split(' ');
 function mapOptions(config){return immutableJSON(Object.fromEntries(optionKeys.filter(k=>Object.hasOwn(config,k)).map(k=>[k,config[k]])));}
-function parseProducer(bytes,pin){
+function parseProducer(bytes,pin,includeModels){
  if(!(Buffer.isBuffer(bytes)||typeof bytes==='string')||!isSha(pin)||sha(bytes)!==pin)throw fail('independently recorded producer manifest digest required');
  let p;try{p=JSON.parse(bytes.toString());}catch{throw fail('invalid producer manifest');}
- if(p?.version!==1||!(/^[a-f0-9]{40,64}$/.test(p.exporterCommit??''))||!isSha(p.artifactSha256)||!p.metricVersion?.trim()||!p.grannyVersion?.trim()||!p.files||typeof p.files!=='object')throw fail('complete exporter/package/tool identity required');
- return immutableJSON(p);
+ if(p?.version!==1||!(/^[a-f0-9]{40,64}$/.test(p.exporterCommit??''))||!isSha(p.artifactSha256)||!p.files||typeof p.files!=='object'||!p.packageFiles||typeof p.packageFiles!=='object'||Array.isArray(p.packageFiles)||!Object.keys(p.packageFiles).length||Object.values(p.packageFiles).some(v=>!isSha(v)))throw fail('complete exporter/package/tool identity required');
+ if(includeModels&&(typeof p.metricVersion!=='string'||!p.metricVersion.trim()||typeof p.grannyVersion!=='string'||!p.grannyVersion.trim()))throw fail('model producer needs Granny and metric identity');
+ return immutableJSON(includeModels?p:{...p,metricVersion:'not-applicable',grannyVersion:'not-applicable'});
 }
 const writeJSON=(file,v)=>fs.writeFile(file,JSON.stringify(v,null,2)+'\n',{flag:'wx'});
 function failureClass(e){const s=String(e?.message??e??'');return /No referenced geometry to measure/i.test(s)?'NO_REFERENCED_GEOMETRY':/AMPHYCOL|Generator report/i.test(s)?'COLLISION_VALIDATION':/GR2|Granny/i.test(s)?'NATIVE_GR2':/DDS|texture|BLP/i.test(s)?'TEXTURE':/source|dependency|CASC|root entry|encoding/i.test(s)?'SOURCE_DEPENDENCY':'OTHER';}
@@ -37,18 +38,20 @@ function sourceFilePin(casc,id){
  if(!p||!(/^[a-f0-9]{32}$/i.test(p.contentKey??''))||!(/^[a-f0-9]{32}$/i.test(p.encodingKey??''))||!Number.isInteger(p.localeFlags)||!Number.isInteger(p.contentFlags))throw fail('invalid root/encoding selection for '+id);
  return immutableJSON(p);
 }
-async function createCaptureSession({config,casc,listfile,wrap,producerBytes,producerDigest,artifactPath,includeModels=false,cancel=()=>{},resolveTools=resolveMapTools,hashTools=toolPins,preflight=preflightMapTools}){
+async function createCaptureSession({config,casc,listfile,wrap,producerBytes,producerDigest,artifactPath,packageRoot,includeModels=false,cancel=()=>{},resolveTools=resolveMapTools,hashTools=toolPins,preflight=preflightMapTools}){
  if(typeof wrap!=='function'||typeof listfile?.getByID!=='function'||typeof listfile?.getByFilename!=='function')throw fail('source adapters required');
- const producer=parseProducer(producerBytes,producerDigest),source=immutableJSON(identity(casc));
+ const producer=parseProducer(producerBytes,producerDigest,includeModels),source=immutableJSON(identity(casc));
  assertSourceIdentity(source);if(producer.source)matchSource(casc,producer.source);
  const cfg=mapOptions(config);
  if(cfg.metin2MirrorDDS)throw fail('disable DDS mirror for isolated provenance capture');
  if(includeModels)assetExportProfile(cfg);
- if(!path.isAbsolute(artifactPath)||await fileHash(artifactPath)!==producer.artifactSha256)throw fail('packaged exporter artifact mismatch');
+ if(!path.isAbsolute(artifactPath)||!path.isAbsolute(packageRoot??''))throw fail('absolute packaged exporter identity required');
+ const artifactRel=path.relative(packageRoot,artifactPath).split(path.sep).join('/');
+ if(artifactRel.startsWith('../')||!Object.hasOwn(producer.packageFiles,artifactRel)||producer.packageFiles[artifactRel]!==producer.artifactSha256||await fileHash(artifactPath)!==producer.artifactSha256)throw fail('packaged exporter artifact mismatch');
  const resolved=immutableJSON((await resolveTools(cfg,{includeModels,cancel})).config);
  const checkPins=async()=>{
   cancel();matchSource(casc,source);
-  if(await fileHash(artifactPath)!==producer.artifactSha256)throw fail('packaged exporter artifact changed');
+  if(await fileHash(artifactPath)!==producer.artifactSha256||!same(await snapshot(packageRoot,cancel),producer.packageFiles))throw fail('packaged exporter files changed or differ from producer manifest');
   const actual=await hashTools(resolved,producer,{includeModels});
   for(const [k,v] of Object.entries(actual.files))if(!isSha(producer.files[k])||producer.files[k]!==v)throw fail('native tool identity mismatch: '+k);
   if(!same(actual,{exporterCommit:producer.exporterCommit,metricVersion:producer.metricVersion,grannyVersion:producer.grannyVersion,files:actual.files}))throw fail('producer identity mismatch');
@@ -64,10 +67,11 @@ async function createCaptureSession({config,casc,listfile,wrap,producerBytes,pro
   const map=kind==='id'?nameByID:idByName;
   const raw=kind==='id'?listfile.getByID(key):listfile.getByFilename(key);
   const value=raw??null;
+  if(value!==null&&(kind==='id'?typeof value!=='string'||!value.trim():!Number.isSafeInteger(value)||value<1))throw fail('invalid listfile decision: '+key);
   if(map.has(key)&&map.get(key)!==value)throw fail('listfile decision changed: '+key);
   map.set(key,value);return value;
  };
- const terrain={key:'terrain',status:'pending',reads:[],names:[],observations:[]};
+ const terrain={key:'terrain',status:'pending',reads:[],names:[],observations:[],rawArtifacts:[]};
  const contextFor=(record,model)=>{
   const remember=(kind,key)=>{
    const v=lookup(kind,key);
@@ -106,6 +110,7 @@ async function createCaptureSession({config,casc,listfile,wrap,producerBytes,pro
   }});
  };
  const terrainContext=contextFor(terrain,false);
+ const recordTerrainArtifact=async(role,file,relative)=>{const entry=terrain.reads.filter(r=>r.role===role&&r.status==='read').at(-1);if(!entry||await fileHash(file)!==entry.sha256)throw fail('saved raw terrain bytes differ from source: '+relative);terrain.rawArtifacts.push({role,id:entry.id,path:relative,sha256:entry.sha256});};
  const assertStable=async()=>{
   if(!same(await checkPins(),tools))throw fail('native tool pins changed');
   for(const [k,v] of nameByID)if((listfile.getByID(k)??null)!==v)throw fail('listfile ID changed: '+k);
@@ -137,24 +142,27 @@ async function createCaptureSession({config,casc,listfile,wrap,producerBytes,pro
     j.outputs={gr2:a.gr2Sha256,amphycol:a.amphycolSha256,dds:a.dds,reportSha256:await fileHash(path.join(modelRoot,...a.report.split('/')))};
     j.geometry={units:report.units,axis:report.axis,scale:report.scale,pivotMode:report.pivotMode,pivotBeforeRebaseCm:report.pivotBeforeRebaseCm??null,rotationDegreesXYZ:report.rotationDegreesXYZ,sourceMeasurement:report.sourceMeasurement??null,renderBoundsCm:report.renderBoundsCm??null,collisionTriangles:report.collisionTriangles,geometryBudgetCm:report.geometryBudgetCm??null,groups:report.groups??[],materialBindings:report.materialBindings};
    }else{j.status='failed';j.closureStatus='incomplete';j.failure??={class:failureClass(a.error),message:a.error};}
+   const unique=new Map();for(const read of j.reads.filter(r=>r.status==='read')){const {status,...dep}=read;unique.set(dep.role+':'+dep.id,dep);}
+   j.dependencies=[...unique.values()].sort((a,b)=>a.id-b.id||a.role.localeCompare(b.role));
   }
   if(kind==='bundle'){
    // Canonical existing consumer verifies terrain DDS, inventory and texture set.
    require('./Metin2MapConvert').readBundle(root);
   }
   const files=await snapshot(root,cancel);
+  for(const a of terrain.rawArtifacts)if(files[a.path]!==a.sha256)throw fail('raw terrain artifact changed: '+a.path);
   if(Object.hasOwn(files,'provenance.json'))throw fail('existing provenance record');
   const record={version:1,kind:kind==='bundle'?'prospective-map-bundle':'prospective-diagnostic-only',approvalStatus:'NOT_APPROVED',canRetry:false,
-   source,producer:{exporterCommit:producer.exporterCommit,artifactSha256:producer.artifactSha256,manifestSha256:producerDigest,metricVersion:producer.metricVersion,grannyVersion:producer.grannyVersion},tools,
+   source,producer:{exporterCommit:producer.exporterCommit,artifactSha256:producer.artifactSha256,manifestSha256:producerDigest,packageSnapshotSha256:digest(producer.packageFiles),packageFiles:producer.packageFiles,metricVersion:producer.metricVersion,grannyVersion:producer.grannyVersion},tools,
    profileScope,effectiveOptions:effective,profileSha256:profileSha256(effective),terrainOptions:terrainConfig??null,selection:selection??null,
    sourceDecisions:{byID:[...nameByID.entries()].sort((a,b)=>a[0]-b[0]),byName:[...idByName.entries()].sort((a,b)=>a[0].localeCompare(b[0]))},
    terrain,jobs:[...jobs.values()],files,bundleId:crypto.randomUUID(),parentRevision:null};
   // Canonical digest excludes itself and the provenance file (no hash cycle).
-  record.revisionId=digest(record);
+  record.sourceDecisionsSha256=digest(record.sourceDecisions);record.revisionId=digest(record);
   await writeJSON(path.join(root,'provenance.json'),record);
   return record;
  };
- return Object.freeze({config:effective,source,tools,terrainContext,convert,finalize,preflight:async(requested,mode)=>{
+ return Object.freeze({config:effective,source,tools,terrainContext,recordTerrainArtifact,convert,finalize,preflight:async(requested,mode)=>{
   if(!same(requested,effective)||mode!==includeModels)throw fail('capture options or tool mode changed');await assertStable();return effective;
  },diagnosticRoot:dir=>{if(finished||jobs.size||diagnosticRoot)throw fail('invalid diagnostic root');diagnosticRoot=dir;}});
 }

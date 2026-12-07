@@ -475,7 +475,7 @@ module.exports = {
 			if(!BUILD_RELEASE)throw Error('Use an independently identified packaged exporter for prospective capture');
 			if(!path.isAbsolute(this.captureProducerFile.trim()))throw Error('Set an absolute local INT producer manifest in Map Creator');
 			const artifactPath=path.join(constants.INSTALL_PATH,...(process.platform==='darwin'?['app.js']:['src','app.js']));
-			return createCaptureSession({config:JSON.parse(JSON.stringify(this.$core.view.config)),casc:this.$core.view.casc,listfile,wrap:bytes=>new RetryBuffer(bytes),artifactPath,includeModels,cancel,
+			return createCaptureSession({config:JSON.parse(JSON.stringify(this.$core.view.config)),casc:this.$core.view.casc,listfile,wrap:bytes=>new RetryBuffer(bytes),artifactPath,packageRoot:constants.INSTALL_PATH,includeModels,cancel,
 			 producerBytes:await retryFS.readFile(this.captureProducerFile.trim()),producerDigest:this.captureProducerDigest.trim().toLowerCase()});
 		},
 		async capture_model(job,out,nativeConfig,context,helper){

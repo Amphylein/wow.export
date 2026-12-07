@@ -104,6 +104,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   for(const dir of [raw,dds,work,sets])await fs.mkdir(dir);
   cancel();const wdtData=capture?await casc.getFileByName(base+'.wdt','wdt'):await casc.getFileByName(base+'.wdt');
   await wdtData.writeToFile(path.join(raw,mapDir+'.wdt'));
+  if(capture)await capture.recordTerrainArtifact('wdt',path.join(raw,mapDir+'.wdt'),'raw/'+mapDir+'.wdt');
   const wdt=new WDTLoader(wdtData);await wdt.load();
   const ids=new Set(),scaleCounts=new Map(),objectParts=[];
   if(includeObjectInventory)await fs.mkdir(path.join(stage,"objects"));
@@ -115,6 +116,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
    const root=capture?await casc.getFile(rootID,'adt-root'):await casc.getFile(rootID),tex=capture?await casc.getFile(texID,'adt-tex0'):await casc.getFile(texID);
    await root.writeToFile(path.join(raw,tileName+'.adt'));
    await tex.writeToFile(path.join(raw,tileName+'_tex0.adt'));
+   if(capture){await capture.recordTerrainArtifact('adt-root',path.join(raw,tileName+'.adt'),'raw/'+tileName+'.adt');await capture.recordTerrainArtifact('adt-tex0',path.join(raw,tileName+'_tex0.adt'),'raw/'+tileName+'_tex0.adt');}
    const adt=new ADTLoader(tex);adt.loadTex(wdt);usedTextureIDs(adt,ids,scaleCounts);
    if(includeObjectInventory){
     cancel();
@@ -122,6 +124,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
     if(!objID)throw Error('Missing object ADT for '+tileName);
     const obj=capture?await casc.getFile(objID,'adt-obj0'):await casc.getFile(objID);
     await obj.writeToFile(path.join(stage,'objects',tileName+'_obj0.adt'));
+    if(capture)await capture.recordTerrainArtifact('adt-obj0',path.join(stage,'objects',tileName+'_obj0.adt'),'objects/'+tileName+'_obj0.adt');
     const placementADT=new ADTLoader(obj);placementADT.loadObj();
     objectParts.push(sourcePlacements(placementADT,listfile,tileName));
    }
