@@ -79,7 +79,7 @@ async function publishCompletedBundle(stage,final,{io=fs,wait=ms=>new Promise(re
 }
 
 // Dependency injection keeps CASC/BLP and NW.js out of synthetic tests.
-async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,includeObjectInventory=false,convertModel=null,objectScaling='baked',cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex,publishBundle=publishCompletedBundle,preflight=preflightMapTools}){
+async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile,WDTLoader,ADTLoader,BLPFile,includeObjectInventory=false,convertModel=null,objectScaling='baked',cancel=()=>{},progress=()=>{},prepare=prepareTextures,mirror=mirrorDDS,publish=publishTextureIndex,publishBundle=publishCompletedBundle,preflight=preflightMapTools,capture=null}){
  const sorted=selection(tiles);
  const requestedConfig={...config};
  if(convertModel){if(!includeObjectInventory)throw Error("Model export requires object inventory");assetExportProfile(requestedConfig,process.env); }
@@ -88,11 +88,13 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
  if(!/^d:\/ymir work\/[a-z0-9_ /-]+$/i.test(prefix)||prefix.split('/').some(s=>s==='.'||s==='..'))throw Error('Set a game texture prefix under d:/ymir work/');
  // No CASC access or export directory creation before all required tools pass.
  progress('Checking native export tools',0,1);
- const modelConfig=await preflight(requestedConfig,{includeModels:!!convertModel,cancel});
+ const modelConfig=capture?await capture.preflight(requestedConfig,!!convertModel):await preflight(requestedConfig,{includeModels:!!convertModel,cancel});
+ if(capture){casc=capture.terrainContext.casc;listfile=capture.terrainContext.names;}
  cancel();
  const cfg={...modelConfig,metin2TexturePrefix:prefix,metin2WriteDDS:true,metin2DDSFormat:'BC3_UNORM',modelsExportAlpha:true};
  progress('Checking native export tools',1,1);
  const base='world/maps/'+mapDir+'/'+mapDir;
+ if(capture)await require('./Metin2Provenance').assertNewOutputRoot(outputRoot);
  await fs.mkdir(outputRoot,{recursive:true});
  const label='wow_'+mapDir.toLowerCase()+'_'+crypto.createHash('sha256').update(sorted.join(',')).digest('hex').slice(0,10)+'_'+crypto.randomBytes(4).toString('hex');
  const final=path.join(outputRoot,label),stage=await fs.mkdtemp(path.join(outputRoot,'.terrain-stage-')),created=[];
@@ -100,8 +102,9 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
  let completed=false;
  try{
   for(const dir of [raw,dds,work,sets])await fs.mkdir(dir);
-  cancel();const wdtData=await casc.getFileByName(base+'.wdt');
+  cancel();const wdtData=capture?await casc.getFileByName(base+'.wdt','wdt'):await casc.getFileByName(base+'.wdt');
   await wdtData.writeToFile(path.join(raw,mapDir+'.wdt'));
+  if(capture)await capture.recordTerrainArtifact('wdt',path.join(raw,mapDir+'.wdt'),'raw/'+mapDir+'.wdt');
   const wdt=new WDTLoader(wdtData);await wdt.load();
   const ids=new Set(),scaleCounts=new Map(),objectParts=[];
   if(includeObjectInventory)await fs.mkdir(path.join(stage,"objects"));
@@ -110,16 +113,18 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
    progress('Reading terrain ADTs',i+1,sorted.length);
    const entry=wdt.entries?.[tile],rootID=entry?.rootADT||listfile.getByFilename(prefixPath+'.adt'),texID=entry?.tex0ADT||listfile.getByFilename(prefixPath+'_tex0.adt');
    if(!rootID||!texID)throw Error('Missing root/texture ADT for '+tileName);
-   const root=await casc.getFile(rootID),tex=await casc.getFile(texID);
+   const root=capture?await casc.getFile(rootID,'adt-root'):await casc.getFile(rootID),tex=capture?await casc.getFile(texID,'adt-tex0'):await casc.getFile(texID);
    await root.writeToFile(path.join(raw,tileName+'.adt'));
    await tex.writeToFile(path.join(raw,tileName+'_tex0.adt'));
+   if(capture){await capture.recordTerrainArtifact('adt-root',path.join(raw,tileName+'.adt'),'raw/'+tileName+'.adt');await capture.recordTerrainArtifact('adt-tex0',path.join(raw,tileName+'_tex0.adt'),'raw/'+tileName+'_tex0.adt');}
    const adt=new ADTLoader(tex);adt.loadTex(wdt);usedTextureIDs(adt,ids,scaleCounts);
    if(includeObjectInventory){
     cancel();
     const objID=entry?.obj0ADT||listfile.getByFilename(prefixPath+'_obj0.adt');
     if(!objID)throw Error('Missing object ADT for '+tileName);
-    const obj=await casc.getFile(objID);
+    const obj=capture?await casc.getFile(objID,'adt-obj0'):await casc.getFile(objID);
     await obj.writeToFile(path.join(stage,'objects',tileName+'_obj0.adt'));
+    if(capture)await capture.recordTerrainArtifact('adt-obj0',path.join(stage,'objects',tileName+'_obj0.adt'),'objects/'+tileName+'_obj0.adt');
     const placementADT=new ADTLoader(obj);placementADT.loadObj();
     objectParts.push(sourcePlacements(placementADT,listfile,tileName));
    }
@@ -128,7 +133,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   for(let i=0;i<ordered.length;i++){
    cancel();const id=ordered[i],file='m2_source_'+id+'_rgba.png';
    progress('Extracting terrain textures',i+1,ordered.length);
-   const blp=new BLPFile(await casc.getFile(id));
+   const blp=new BLPFile(capture?await casc.getFile(id,'terrain-texture'):await casc.getFile(id));
    await blp.saveToPNG(path.join(dds,file),0b0111); // RGB intact, alpha forced to 255 for native terrain
    materials.push({name:'terrain_'+id,file,terrainOpaque:true,sourceFileDataID:id,sourceTexturePath:listfile.getByID(id)||null});
   }
@@ -145,13 +150,14 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
   const textureSetPath='textureset\\'+label+'.txt';
   const inventory=includeObjectInventory?buildObjectInventory(objectParts):null;
   if(inventory)await fs.writeFile(path.join(stage,'objects','inventory.json'),JSON.stringify(inventory,null,2)+'\n',{flag:'wx'});
-  const modelExport=convertModel?await exportMapModels(inventory,{io:fs,join:path.join,root:path.join(stage,'objects','models'),convert:(job,out)=>convertModel(job,out,modelConfig),objectScaling,hash:v=>crypto.createHash("sha256").update(v).digest("hex"),cancel,progress}):null;
+  const modelExport=convertModel?await exportMapModels(inventory,{io:fs,join:path.join,root:path.join(stage,'objects','models'),convert:(job,out)=>capture?capture.convert(job,out,convertModel):convertModel(job,out,modelConfig),fatalError:e=>!!capture&&e.code==='RETRY_PROVENANCE',objectScaling,hash:v=>crypto.createHash("sha256").update(v).digest("hex"),cancel,progress}):null;
   if(modelExport)await fs.writeFile(path.join(stage,'objects','model-export.json'),JSON.stringify(modelExport,null,2)+'\n',{flag:'wx'});
   await fs.writeFile(path.join(sets,label+'.txt'),set.text,{flag:'wx'});
   await fs.writeFile(path.join(stage,'texture-map.json'),JSON.stringify(set.mapping,null,2)+'\n',{flag:'wx'});
   const incomplete=bundleCoverageIncomplete(modelExport,inventory);
-  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,coverageStatusVersion:1,incomplete,mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,...(inventory?{objectInventory:{path:'objects/inventory.json',assetCount:inventory.assets.length,placementCount:inventory.placements.length,unresolved:inventory.unresolved.length,conflicts:inventory.conflicts.length}}:{}),...(modelExport?{modelExport:{path:'objects/model-export.json',converted:modelExport.converted,failed:modelExport.failed,...(modelExport.objectScaling?{objectScaling:modelExport.objectScaling}:{})}}:{}),limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No native object placement or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
+  await fs.writeFile(path.join(stage,'terrain-bundle.json'),JSON.stringify({version:1,coverageStatusVersion:1,incomplete,...(capture?{provenance:{version:1,path:'provenance.json',status:'OBSERVED_NOT_APPROVED'}}:{}),mapDir,tiles:sorted,rawDirectory:'raw',wdt:mapDir+'.wdt',textureSet:textureSetPath,texturePrefix:prefix,textureFileDataIDs:ordered,dds:converted.details,mirror:mirrored,textureUVScales:Object.fromEntries(scales),textureUVConflicts:conflicts,...(inventory?{objectInventory:{path:'objects/inventory.json',assetCount:inventory.assets.length,placementCount:inventory.placements.length,unresolved:inventory.unresolved.length,conflicts:inventory.conflicts.length}}:{}),...(modelExport?{modelExport:{path:'objects/model-export.json',converted:modelExport.converted,failed:modelExport.failed,...(modelExport.objectScaling?{objectScaling:modelExport.objectScaling}:{})}}:{}),limitations:['Native dominant texture mapping; one UV scale per diffuse ID, conflicts reported','No native object placement or water conversion in this export stage']},null,2)+'\n',{flag:'wx'});
   await fs.rm(work,{recursive:true,force:true});
+  if(capture)await capture.finalize({root:stage,modelExport,selection:{mapDir,tiles:sorted,includeObjectInventory,objectScaling},terrainConfig:cfg});
   // All bundle data and reports are written; keep the stage AND the
   // published texture references if final publication fails or is cancelled.
   completed=true;

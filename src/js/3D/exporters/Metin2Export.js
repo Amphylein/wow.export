@@ -167,8 +167,9 @@ function collisionObj(parts,t) {
 }
 
 // Optional external codec; no private code or binary is distributed here.
-async function exportStatic(out, obj, parts, config, helper, metadata = {}, materials = null) {
+async function exportStatic(out, obj, parts, config, helper, metadata = {}, materials = null, diagnostic = null) {
  const selected = renderIndices(obj);
+ if(diagnostic)await diagnostic('source-geometry',{renderVertices:obj.verts?.length/3||0,renderTriangles:selected.length/3,collisionGroups:parts.map(p=>({name:p.name,triangles:p.indices.length/3,totalTriangles:p.totalTriangles??null,excludedTriangles:p.excludedTriangles??null})),sourceFx:metadata.sourceFx??null,particleRecords:metadata.sourceParticles?.records?.length??0});
  const sourceMeasurement = measureVertices(obj.verts, selected, 'Y');
  const t = profileTransform(config, obj.verts, selected);
  let rig=null;
@@ -215,6 +216,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
   parts=[split('M2_stationary_frame',rig.platform.staticIndices)];
  }
  const collision = collisionObj(parts, t);
+ if(diagnostic)await diagnostic('collision-input',{text:collision.text,triangles:collision.triangles,vertices:collision.vertices,scale:t.scale,pivot:t.pivot,pivotMode:t.pivotMode,rotation:t.angles});
  const output = path.resolve(out);
  const stem = path.basename(output, path.extname(output)) + '.metin2';
  const directory = path.dirname(output);
@@ -267,9 +269,11 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    // No shell expansion; all paths are distinct arguments. Exact mode only.
    try {
     await run(executable,['exact',path.join(temporary,stem+suffix+'.phys.obj'),target,report,'0.01'],{windowsHide:true,timeout:600000,maxBuffer:1024*1024});
-   }catch(e){throw new Error('AMPHYCOL generator failed: '+String(e.stderr||e.message).slice(0,2000));}
+   }catch(e){if(diagnostic){let nativeReport=null;try{nativeReport=await fsp.readFile(report,'utf8');}catch(readError){if(readError.code!=='ENOENT')throw readError;}await diagnostic('generator-failure',{exitCode:e.code??null,stderr:String(e.stderr||e.message).slice(0,4000),nativeReport});}throw new Error('AMPHYCOL generator failed: '+String(e.stderr||e.message).slice(0,2000));}
    cancel();
-   const generated = JSON.parse(await fsp.readFile(report,'utf8'));
+   const nativeReport=await fsp.readFile(report,'utf8');
+   if(diagnostic)await diagnostic('generator-report',{nativeReport});
+   const generated = JSON.parse(nativeReport);
    if(generated.source_triangles!==mesh.triangles||generated.output_triangles!==mesh.triangles||generated.within_budget!==true)
     throw new Error('Generator report does not match the selected original triangles');
    const handle=await fsp.open(target,'r');
@@ -285,7 +289,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    try{await fsp.access(validator);}catch(e){if(e.code!=='ENOENT')throw e;hasValidator=false;}
    if(hasValidator){
     try{await run(validator,['validate',target],{windowsHide:true,timeout:120000,maxBuffer:1024*1024});}
-    catch(e){throw new Error('AMPHYCOL reader validation failed: '+String(e.stderr||e.message).slice(0,2000));}
+    catch(e){if(diagnostic)await diagnostic('reader-failure',{exitCode:e.code??null,stderr:String(e.stderr||e.message).slice(0,4000)});throw new Error('AMPHYCOL reader validation failed: '+String(e.stderr||e.message).slice(0,2000));}
     return 'reader-validated';
    }return 'generator-report-and-magic-only';
   }

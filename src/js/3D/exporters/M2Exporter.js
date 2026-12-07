@@ -208,7 +208,7 @@ class M2Exporter {
 
 					if (glbMode && !raw) {
 						// glb mode: convert to PNG buffer without writing
-						const data = await casc.getFile(texFileDataID);
+						const data = (this.exportContext ? await casc.getFile(texFileDataID,'texture') : await casc.getFile(texFileDataID));
 						const blp = new BLPFile(data);
 						const png_buffer = blp.toPNG(useAlpha ? 0b1111 : 0b0111);
 						texture_buffers.set(texFileDataID, png_buffer);
@@ -217,7 +217,7 @@ class M2Exporter {
 						if (!file_existed)
 							files_to_cleanup.push(texPath);
 					} else if (metin2Profile || config.overwriteFiles || !file_existed) {
-						const data = await casc.getFile(texFileDataID);
+						const data = (this.exportContext ? await casc.getFile(texFileDataID,'texture') : await casc.getFile(texFileDataID));
 						log.write('Exporting M2 texture %d -> %s', texFileDataID, texPath);
 
 						if (raw === true) {
@@ -724,7 +724,9 @@ class M2Exporter {
 	 */
 	async exportAsOBJ(out, exportCollision = false, helper, fileManifest, metin2Profile = false, nativeScaleOverride = undefined, nativeConfigOverride = undefined) {
 		await this.m2.load();
+		if(this.exportContext?.diagnostic)await this.exportContext.diagnostic('m2-header',{vertices:(this.m2.vertices?.length??0)/3,collisionIndices:this.m2.collisionIndices?.length??0,skinCount:this.m2.skins?.length??0,textures:this.m2.textures?.length??0,fx:require('../loaders/M2FxInventory').summarizeM2Fx(this.m2)});
 		const skin = await this.m2.getSkin(0);
+		if(this.exportContext?.diagnostic)await this.exportContext.diagnostic('m2-skin',{indices:skin.indices?.length??0,triangles:skin.triangles?.length??0,subMeshes:skin.subMeshes?.length??0,textureUnits:skin.textureUnits?.length??0});
 
 		const config = this.exportContext?.config ?? nativeConfigOverride ?? core.view.config;
 		const names = this.exportContext?.names ?? listfile;
@@ -920,7 +922,7 @@ class M2Exporter {
 				obj.metin2RigSource=await require('./Metin2Rig').resolveRigSource(this.m2,()=>{if(helper.isCancelled())throw Error('Metin2 rig export cancelled');});
 			}
 			const files = await Metin2Export.exportStatic(out, obj, Metin2Export.m2Collision(this.m2), nativeScaleOverride===undefined?config:{...config,metin2Scale:nativeScaleOverride}, helper,
-				{ type: 'M2', fileDataID: this.fileDataID, sourceFx:require('../loaders/M2FxInventory').summarizeM2Fx(this.m2), sourceParticles:require('../loaders/M2ParticleDefinitions').particleSource(this.m2), warnings: ['Collision is the original model collision, independent of the selected visual geosets.'] },mtl.materials);
+				{ type: 'M2', fileDataID: this.fileDataID, sourceFx:require('../loaders/M2FxInventory').summarizeM2Fx(this.m2), sourceParticles:require('../loaders/M2ParticleDefinitions').particleSource(this.m2), warnings: ['Collision is the original model collision, independent of the selected visual geosets.'] },mtl.materials,this.exportContext?.diagnostic);
 			for (const file of files) fileManifest?.push({ type: 'METIN2', fileDataID: this.fileDataID, file });
 		}
 	}

@@ -171,7 +171,7 @@ class WMOExporter {
 
 					if (glbMode && !raw) {
 						// glb mode: convert to PNG buffer without writing
-						const data = await casc.getFile(fileDataID);
+						const data = (this.exportContext ? await casc.getFile(fileDataID,'texture') : await casc.getFile(fileDataID));
 						const blp = new BLPFile(data);
 						const png_buffer = blp.toPNG(useAlpha ? 0b1111 : 0b0111);
 						texture_buffers.set(fileDataID, png_buffer);
@@ -180,7 +180,7 @@ class WMOExporter {
 						if (!file_existed)
 							files_to_cleanup.push(texPath);
 					} else if (metin2Profile || config.overwriteFiles || !file_existed) {
-						const data = await casc.getFile(fileDataID);
+						const data = (this.exportContext ? await casc.getFile(fileDataID,'texture') : await casc.getFile(fileDataID));
 
 						log.write('Exporting WMO texture %d -> %s', fileDataID, texPath);
 						if (raw) {
@@ -716,7 +716,7 @@ class WMOExporter {
 			}
 			if(config.metin2AnimateWmoDoodads===true)render.metin2DoodadRigs=doodadRigs;
 			const files = await Metin2Export.exportStatic(out, render, parts, nativeScaleOverride===undefined?config:{...config,metin2Scale:nativeScaleOverride}, helper,
-				{ type: 'WMO', fileDataID: wmo.fileDataID, doodadInstances:instanceReport, sourceParticleModels, warnings: ['Selected M2 doodads are baked only when enabled and referenced by selected collision groups. Liquids and the ordinary placement CSV are not transformed. Do not mix the ordinary CSV with the baked Metin2 model.'] },materials);
+				{ type: 'WMO', fileDataID: wmo.fileDataID, doodadInstances:instanceReport, sourceParticleModels, warnings: ['Selected M2 doodads are baked only when enabled and referenced by selected collision groups. Liquids and the ordinary placement CSV are not transformed. Do not mix the ordinary CSV with the baked Metin2 model.'] },materials,this.exportContext?.diagnostic);
 			for (const file of files) fileManifest?.push({ type: 'METIN2', fileDataID: wmo.fileDataID, file });
 		}
 

@@ -20,7 +20,7 @@ class Skin {
 
 	async load() {
 		try {
-			const data = await (this.exportContext?.casc ?? core.view.casc).getFile(this.fileDataID);
+			const data = this.exportContext ? await this.exportContext.casc.getFile(this.fileDataID,'skin') : await core.view.casc.getFile(this.fileDataID);
 
 			const magic = data.readUInt32LE();
 			if (magic !== MAGIC_SKIN)
