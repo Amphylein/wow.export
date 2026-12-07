@@ -195,6 +195,7 @@ async function inspectEvidence(input,cancel){
 async function inspectRetryBundle({bundleRoot,evidenceFiles=[],installedDDSDir=null,cancel=()=>{},progress=()=>{}}){
  const readBundle=require('./Metin2MapConvert').readBundle;
  const {root,before,manifest,inventory,mode,jobs,byKey,success,failed}=await inspectBundleContext(bundleRoot,readBundle,cancel);
+ const captureProof=await require('./Metin2Provenance').inspectProvenance(root,manifest,cancel);
  const modelRoot=path.join(root,'objects','models'),observedJobs=[];
  let gr2=0,amphycol=0,dds=0,noSourceCollision=0,n=0;
  for(const job of jobs){
@@ -212,7 +213,7 @@ async function inspectRetryBundle({bundleRoot,evidenceFiles=[],installedDDSDir=n
     textureHints:report.dds.map(d=>({file:d.file,sourceFileDataID:d.sourceFileDataID??null,sourceTexturePath:d.sourceTexturePath??null,convertedDDSHashHint:d.sourceSha256??null,outputSha256:d.sha256}))};
    item.assetHashes={gr2:a.gr2Sha256,amphycol:a.amphycolSha256,dds:a.dds};
   }else item.error=a.error;
-  item.sourceClosureStatus='unverified';
+  item.sourceClosureStatus=captureProof?.kind==='capture'?captureProof.record.jobs.find(j=>j.key===job.key)?.closureStatus??'unverified':captureProof?.kind==='retry'?'prior-approved-closure-not-current-approval':'unverified';
   observedJobs.push(item);
  }
  const modelDDSConflicts=[];
@@ -234,8 +235,8 @@ async function inspectRetryBundle({bundleRoot,evidenceFiles=[],installedDDSDir=n
  if(!same(await snapshot(root,cancel),before))fail('original bundle changed during audit');
  return {version:1,kind:'retry-provenance-audit',approvalStatus:'NOT_APPROVED',canRetry:false,
   bundle:{directory:root,mapDir:manifest.mapDir,texturePrefix:manifest.texturePrefix,objectScaling:mode,converted:success.length,failed:failed.length,incomplete:manifest.incomplete===true||bundleCoverageIncomplete(manifest.modelExport,inventory),hasPriorRetryReport:Object.hasOwn(before,'retry-report.json')},
-  verifiedOutputFiles:{gr2,amphycol,dds,noSourceCollision,terrainDDS:manifest.dds.length},bundleSnapshot:before,observedJobs,evidence,...(installedDDSDir===null?{}:{modelDDSConflicts}),
-  missingHistoricalProof:['original exact source build/product/root and encoding identity','original effective options and producer source commit','original native binaries, Granny SDK and collision metric pins','complete historical decoded CASC dependency hashes for every job','independent INT review and approved evidence digest'],
+  verifiedOutputFiles:{gr2,amphycol,dds,noSourceCollision,terrainDDS:manifest.dds.length},bundleSnapshot:before,observedJobs,evidence,...(captureProof?{capture:{kind:captureProof.kind,revisionId:captureProof.revisionId,origin:captureProof.origin,approvalStatus:'NOT_APPROVED'}}:{}),...(installedDDSDir===null?{}:{modelDDSConflicts}),
+  missingHistoricalProof:captureProof?['independent INT review and approved evidence digest',...(observedJobs.some(j=>j.sourceClosureStatus==='incomplete')?['independently establish complete dependency closures for failed jobs']:[])]:['original exact source build/product/root and encoding identity','original effective options and producer source commit','original native binaries, Granny SDK and collision metric pins','complete historical decoded CASC dependency hashes for every job','independent INT review and approved evidence digest'],
   notes:['Output hashes verify existing bytes, not historical source identity.','Log anchors are line references only; startup settings and current tool hashes do not prove export-time settings.','No converter, CASC read, retry, or publication was performed.']};
 }
 async function auditCLI(argv){
@@ -261,6 +262,7 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
   if(profileSha256(requested)!==approved.profileSha256)fail('export profile differs from approved original');
   const {root,before,manifest,inventory,original,mode,jobs,byKey,success,failed}=await inspectBundleContext(bundleRoot,readBundle,cancel);
   if(!same(before,approved.files))fail('original bundle snapshot differs from approval');
+  const captureProof=await require('./Metin2Provenance').checkCaptureApproval(root,manifest,approved,cancel);
   if(requested.metin2TexturePrefix!==manifest.texturePrefix)fail('texture prefix differs from approved bundle');
   if(!success.length||!failed.length)fail('retry requires nonzero converted and failed job counts');
   // A single originalTools pin cannot attest a revision produced by mixed
@@ -330,7 +332,7 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
    for(const e of manifest.dds)registerDDS(e.file,e.sha256);
    for(const a of assets)if(a.status==='converted')for(const e of a.dds)registerDDS(e.file,e.sha256);
    const incomplete=bundleCoverageIncomplete(merged,inventory);
-   const revised={...manifest,coverageStatusVersion:1,incomplete,modelExport:{...manifest.modelExport,converted:merged.converted,failed:merged.failed}};
+   const revised={...manifest,...(captureProof?{provenance:{version:1,path:'retry-report.json',status:'RETRY_REVISION',parentCapture:'provenance.json'}}:{}),coverageStatusVersion:1,incomplete,modelExport:{...manifest.modelExport,converted:merged.converted,failed:merged.failed}};
    const report={version:1,sourceBundle:path.basename(root),approvalSha256,sourceBuild,originalTools:approved.originalTools,retryTools:approved.retryTools,profileSha256:approved.profileSha256,originalConverted:success.length,attempted:failed.length,converted:merged.converted,failed:merged.failed,incomplete,results:failed.map(j=>({key:j.key,previousError:byKey.get(j.key).error,status:fresh.get(j.key).status,...(fresh.get(j.key).error?{error:fresh.get(j.key).error}:{})})),preserved:success.map(j=>({key:j.key,gr2Sha256:byKey.get(j.key).gr2Sha256,amphycolSha256:byKey.get(j.key).amphycolSha256,dds:byKey.get(j.key).dds}))};
    // Recheck all preserved bytes (including terrain/ADTs) and the original.
    for(const [rel,digest] of Object.entries(before)){
@@ -349,6 +351,7 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
     if(await fileHash(target)!==before['retry-report.json'])fail('previous retry report history differs');
     report.previousReport={path:rel,sha256:before['retry-report.json']};
    }
+   if(captureProof){report.sourceProof={profileScope:approved.host.profileScope,origin:captureProof.origin,parentRevision:captureProof.revisionId,source:approved.host.source,jobs:approved.jobs,jobNames:approved.host.jobNames};report.parentRevisionSnapshot=sha(canonical(before));report.revisionId=sha(canonical({report,files:await snapshot(stage,cancel)}));}
    await write(path.join(stage,'retry-report.json'),report);
    readBundle(stage); // existing terrain/bundle validation, never regenerate ADTs
    await snapshot(stage,cancel); // reject symlink/special-file outputs before publish

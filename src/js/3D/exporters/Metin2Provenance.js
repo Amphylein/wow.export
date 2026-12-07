@@ -166,14 +166,75 @@ async function createCaptureSession({config,casc,listfile,wrap,producerBytes,pro
   if(!same(requested,effective)||mode!==includeModels)throw fail('capture options or tool mode changed');await assertStable();return effective;
  },diagnosticRoot:dir=>{if(finished||jobs.size||diagnosticRoot)throw fail('invalid diagnostic root');diagnosticRoot=dir;}});
 }
-async function inspectCapture(root,cancel=()=>{}){
+async function readOriginalCapture(root){
  const file=path.join(root,'provenance.json');
  const bytes=await fs.readFile(file),record=JSON.parse(bytes);
  const {revisionId,...body}=record;
  if(record.version!==1||!isSha(revisionId)||digest(body)!==revisionId||record.approvalStatus!=='NOT_APPROVED'||record.canRetry!==false)throw fail('invalid provenance identity');
- const files=await snapshot(root,cancel);delete files['provenance.json'];
+ return record;
+}
+async function inspectCapture(root,cancel=()=>{}){
+ const record=await readOriginalCapture(root),files=await snapshot(root,cancel);delete files['provenance.json'];
  if(!same(files,record.files))throw fail('provenance snapshot differs');
  return record;
+}
+async function inspectProvenance(root,manifest,cancel=()=>{}){
+ const meta=manifest.provenance;
+ if(!meta)return null;
+ if(meta.version!==1)throw fail('unsupported provenance version');
+ if(meta.status==='OBSERVED_NOT_APPROVED'&&meta.path==='provenance.json'){
+  const record=await inspectCapture(root,cancel);
+  if(record.kind!=='prospective-map-bundle')throw fail('diagnostic is not a map bundle');
+  return {kind:'capture',record,revisionId:record.revisionId,origin:record.revisionId};
+ }
+ if(meta.status==='RETRY_REVISION'&&meta.path==='retry-report.json'&&meta.parentCapture==='provenance.json'){
+  const origin=await readOriginalCapture(root),report=JSON.parse(await fs.readFile(path.join(root,'retry-report.json'),'utf8'));
+  const {revisionId,...body}=report,files=await snapshot(root,cancel);delete files['retry-report.json'];
+  if(report.version!==1||!isSha(revisionId)||digest({report:body,files})!==revisionId||report.sourceProof?.origin!==origin.revisionId||report.sourceProof.profileScope!==profileScope||!same(report.sourceProof.source,origin.source)||report.profileSha256!==origin.profileSha256)throw fail('invalid retry revision identity');
+  return {kind:'retry',record:report,revisionId,origin:origin.revisionId};
+ }
+ throw fail('unknown or inconsistent provenance marker');
+}
+function uniqueNames(values){
+ if(!Array.isArray(values))throw fail('missing approved per-job name decisions');
+ const result=new Map();
+ for(const n of values){
+  if(!['id','name'].includes(n?.kind)||n.kind==='id'&&(!Number.isSafeInteger(n.key)||n.key<1||!(n.value===null||typeof n.value==='string'))||n.kind==='name'&&(typeof n.key!=='string'||!(n.value===null||Number.isSafeInteger(n.value)&&n.value>0)))throw fail('invalid per-job name decision');
+  const key=n.kind+':'+n.key;if(result.has(key)&&!same(result.get(key),n))throw fail('contradictory per-job name decision');result.set(key,n);
+ }
+ return [...result.values()].sort((a,b)=>(a.kind+':'+a.key).localeCompare(b.kind+':'+b.key));
+}
+function depKeys(values){
+ if(!Array.isArray(values)||!values.length)throw fail('missing approved dependency closure');
+ const result=new Map();
+ for(const d of values){
+  if(!Number.isSafeInteger(d?.id)||d.id<1||!['root','skin','wmo-group','texture','animation'].includes(d.role)||!isSha(d.sha256)||!(/^[a-f0-9]{32}$/i.test(d.contentKey??''))||!(/^[a-f0-9]{32}$/i.test(d.encodingKey??''))||!Number.isInteger(d.localeFlags)||!Number.isInteger(d.contentFlags))throw fail('missing exact role/content/encoding dependency proof');
+  const key=d.role+':'+d.id,entry={id:d.id,role:d.role,sha256:d.sha256,contentKey:d.contentKey,encodingKey:d.encodingKey,localeFlags:d.localeFlags,contentFlags:d.contentFlags};
+  if(result.has(key))throw fail('duplicate approved dependency role: '+key);result.set(key,entry);
+ }
+ return result;
+}
+async function checkCaptureApproval(root,manifest,approval,cancel=()=>{}){
+ const proof=await inspectProvenance(root,manifest,cancel);
+ if(!proof){if(approval.host?.profileScope!==undefined)throw fail('scoped evidence requires a captured bundle');return null;}
+ if(approval.host?.profileScope!==profileScope||approval.host.captureRevisionId!==proof.revisionId||!approval.host.jobNames)throw fail('independently approved capture revision and per-job names required');
+ const record=proof.record,source=proof.kind==='capture'?record.source:record.sourceProof.source,originalTools=proof.kind==='capture'?record.tools:record.originalTools;
+ if(record.profileSha256!==approval.profileSha256||!same(originalTools,approval.originalTools)||!same(source,approval.host.source))throw fail('approved source/profile/tools differ from captured revision');
+ if(proof.kind==='capture'){
+  for(const j of record.jobs){
+   const approved=depKeys(approval.jobs[j.key]),names=uniqueNames(approval.host.jobNames[j.key]);
+   const observedNames=uniqueNames(j.names),observed=new Map(j.dependencies.map(d=>[d.role+':'+d.id,d]));
+   for(const [key,d] of observed){const a=approved.get(key);if(!a||Object.keys(a).some(k=>a[k]!==d[k]))throw fail('approved closure contradicts observed dependency: '+j.key);}
+   for(const n of observedNames)if(!names.some(a=>same(a,n)))throw fail('approved names contradict observation: '+j.key);
+   if(j.closureStatus==='observed-complete'&&(approved.size!==observed.size||!same(names,observedNames)))throw fail('approved successful closure differs from observed closure: '+j.key);
+  }
+ }else{
+  for(const [key,deps] of Object.entries(record.sourceProof.jobs)){
+   const a=depKeys(approval.jobs[key]),b=depKeys(deps);
+   if(a.size!==b.size||[...b].some(([k,v])=>!a.has(k)||!same(a.get(k),v))||!same(uniqueNames(approval.host.jobNames[key]),uniqueNames(record.sourceProof.jobNames[key])))throw fail('approved closure differs from prior revision: '+key);
+  }
+ }
+ return proof;
 }
 async function assertNewOutputRoot(outputRoot){
  if(!path.isAbsolute(outputRoot))throw fail('absolute export output root required');
@@ -202,4 +263,4 @@ async function runProspectiveDiagnostics({session,outputRoot,convertModel,cancel
   e.message+='; isolated diagnostic directory: '+root;throw e;
  }
 }
-module.exports={createCaptureSession,inspectCapture,mapOptions,profileScope,runProspectiveDiagnostics,diagnosticIDs,failureClass,assertNewOutputRoot,sourceFilePin};
+module.exports={createCaptureSession,inspectCapture,inspectProvenance,checkCaptureApproval,mapOptions,profileScope,runProspectiveDiagnostics,diagnosticIDs,failureClass,assertNewOutputRoot,sourceFilePin,uniqueNames};

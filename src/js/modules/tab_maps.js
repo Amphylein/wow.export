@@ -330,7 +330,7 @@ module.exports = {
 						<div v-if="retryAudit && retryBundle===mapCreator.bundle.trim()">
 							<p>{{retryAudit.bundle.converted}} verified successful | {{retryAudit.bundle.failed}} failed</p>
 							<p>Provenance: {{retryApproved?'Approved evidence checked; native/source verification still required':'NOT APPROVED'}}</p>
-							<p v-if="!retryApproved">Historical source, options, tool and dependency proof required.</p>
+							<p v-if="retryAudit.capture">Captured revision {{retryAudit.capture.revisionId}} (observations/lineage, not approval).</p><p v-if="!retryApproved">{{retryAudit.missingHistoricalProof.join('; ')}}</p>
 							<details v-if="retryAudit.bundle.failed"><summary>Failed model jobs</summary><p v-for="job in retryAudit.observedJobs.filter(j=>j.status==='failed')" :key="job.key" style="overflow-wrap:anywhere;">{{job.key}}: {{job.error}}</p></details>
 							<label>INT-approved evidence JSON (absolute file path)</label>
 							<input type="text" v-model="retryEvidence" @input="retryApproved=false"/>
@@ -501,7 +501,7 @@ module.exports = {
 			if(!BUILD_RELEASE)throw Error('Use an independently approved packaged exporter build for native retry');
 			const artifactPath=path.join(constants.INSTALL_PATH,...(process.platform==='darwin'?['app.js']:['src','app.js']));
 			const config=JSON.parse(JSON.stringify(this.$core.view.config)),casc=this.$core.view.casc;
-			return {bundleRoot,approvalBytes:await retryFS.readFile(this.retryEvidence.trim()),approvalSha256:this.retryDigest.trim().toLowerCase(),config,casc,artifactPath,cancel:()=>this.retry_cancel(),
+			return {bundleRoot,approvalBytes:await retryFS.readFile(this.retryEvidence.trim()),approvalSha256:this.retryDigest.trim().toLowerCase(),config,casc,artifactPath,packageRoot:constants.INSTALL_PATH,cancel:()=>this.retry_cancel(),
 			 progress:(name,done,total)=>{this.retryStatus=name+' '+done+'/'+total;},wrap:bytes=>new RetryBuffer(bytes),
 			 createM2:(data,id,context)=>new M2Exporter(data,[],id,context),createWMO:(data,id,context)=>new WMOExporter(data,id,context)};
 		},
