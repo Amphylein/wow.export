@@ -332,3 +332,33 @@ test('case-equivalent existing terrain filename is preserved without ambiguous D
   assert.deepEqual(fs.readFileSync(path.join(f.ddsDir,'GRASS_7.DDS')),source);assert.equal(fs.readdirSync(f.ddsDir).length,2);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('advanced material installer consumes opaque terrain alias and preserves original DDS and bundle',async()=>{
+ const {captureTerrainMaterials}=require('../src/js/3D/exporters/Metin2TerrainMaterials');
+ const {install}=require('../tools/metin2-install-terrain-materials.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-dds-alias-materials-'));
+ try{
+  const f=fixture(root),mf=path.join(f.bundle,'terrain-bundle.json'),m=JSON.parse(fs.readFileSync(mf)),file=path.join(f.bundle,'dds','grass_7.dds');
+  const opaque=fs.readFileSync(file);opaque[128]=255;opaque[129]=255;fs.writeFileSync(file,opaque);
+  m.mapDir='kalimdor';m.tiles=[0];m.dds[0].sha256=hash(opaque);fs.writeFileSync(mf,JSON.stringify(m));
+  const raw=name=>fs.readFileSync(path.join(f.bundle,'raw',name)),wdt=raw('kalimdor.wdt'),adt=raw('kalimdor_0_0.adt'),tex=raw('kalimdor_0_0_tex0.adt'),sourceBLP=Buffer.from('synthetic BLP');
+  const lazy=b=>({raw:Buffer.alloc(1),processAllBlocks(){this.raw=Buffer.from(b);}});
+  const casc={getFileByName:async()=>lazy(wdt),getFile:async id=>lazy(({100:adt,101:tex,7:sourceBLP})[id])};
+  class WDTLoader{constructor(){this.entries=[{rootADT:100,tex0ADT:101}];}async load(){}}
+  class BLPFile{constructor(){this.width=1;this.height=1;this.encoding=3;this.alphaDepth=8;this.alphaEncoding=0;this.mapCount=1;}toUInt8Array(){return Uint8Array.from([11,22,33,255]);}}
+  const captured=await captureTerrainMaterials({bundleRoot:f.bundle,casc,listfile:{},WDTLoader,BLPFile});
+  fs.mkdirSync(f.ddsDir,{recursive:true});const oldFile=path.join(f.ddsDir,'grass_7.dds'),edited=Buffer.from(opaque);edited[136]=123;fs.writeFileSync(oldFile,edited);
+  const out=path.join(f.ymir,'alias_advanced'),args=['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir,'--out',out];
+  runConverter(args);
+  const report=JSON.parse(fs.readFileSync(path.join(out,'wow-import.json'))),alias=path.join(f.ddsDir,report.installedTerrainDDS.entries[0].installedFile);
+  assert.notEqual(alias,oldFile);assert.deepEqual(fs.readFileSync(alias),opaque);
+  const first=install(f.bundle,captured.directory,out,f.ymir,()=>{});assert.equal(first.sectors,4);assert.equal(first.installed,5);
+  assert.equal(install(f.bundle,captured.directory,out,f.ymir,()=>{}).installed,0);
+  assert.ok(fs.existsSync(path.join(out,'000000','wow-terrain-material-v1.bin')));
+  assert.ok(fs.existsSync(path.join(out,'000000','wow-splat-bound.bin')));
+  assert.deepEqual(fs.readFileSync(oldFile),edited);assert.deepEqual(fs.readFileSync(file),opaque);
+  assert.equal(fs.readFileSync(path.join(f.bundle,'textureset','old.txt'),'utf8'),f.oldSet);
+  fs.writeFileSync(alias,edited);assert.throws(()=>install(f.bundle,captured.directory,out,f.ymir,()=>{}),/differs from bundle/);
+  assert.deepEqual(fs.readFileSync(oldFile),edited);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
