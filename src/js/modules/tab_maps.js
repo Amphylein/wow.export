@@ -15,7 +15,7 @@ const ADTLoader = require('../3D/loaders/ADTLoader');
 const { exportTerrainBundle } = require('../3D/exporters/Metin2MapExport');
 const {inspectRetryBundle}=require('../3D/exporters/Metin2MapRetry');
 const {verifyHostApproval,retryFromHost}=require('../3D/exporters/Metin2ExportContext');
-const {createCaptureSession,runProspectiveDiagnostics}=require('../3D/exporters/Metin2Provenance');
+const {createCaptureSession,runProspectiveDiagnostics,diagnosticToolPins}=require('../3D/exporters/Metin2Provenance');
 const RetryBuffer=require('../buffer');
 const retryFS=require('node:fs/promises');
 const {recommendedProfile,missingRecommendedTools}=require('../3D/exporters/Metin2Profiles');
@@ -471,11 +471,11 @@ module.exports = {
 	},
 	methods: {
 		retry_cancel(){if(this.retryCancelled)throw Error('Retry cancelled');},
-		async capture_session(includeModels,cancel){
+		async capture_session(includeModels,cancel,expectedToolPins=null){
 			if(!BUILD_RELEASE)throw Error('Use an independently identified packaged exporter for prospective capture');
 			if(!path.isAbsolute(this.captureProducerFile.trim()))throw Error('Set an absolute local INT producer manifest in Map Creator');
 			const artifactPath=path.join(constants.INSTALL_PATH,...(process.platform==='darwin'?['app.js']:['src','app.js']));
-			return createCaptureSession({config:JSON.parse(JSON.stringify(this.$core.view.config)),casc:this.$core.view.casc,listfile,wrap:bytes=>new RetryBuffer(bytes),artifactPath,packageRoot:constants.INSTALL_PATH,includeModels,cancel,
+			return createCaptureSession({config:JSON.parse(JSON.stringify(this.$core.view.config)),casc:this.$core.view.casc,listfile,wrap:bytes=>new RetryBuffer(bytes),artifactPath,packageRoot:constants.INSTALL_PATH,includeModels,expectedToolPins,cancel,
 			 producerBytes:await retryFS.readFile(this.captureProducerFile.trim()),producerDigest:this.captureProducerDigest.trim().toLowerCase()});
 		},
 		async capture_model(job,out,nativeConfig,context,helper){
@@ -490,7 +490,7 @@ module.exports = {
 			const cancel=()=>this.retry_cancel(),helper={isCancelled:()=>{cancel();return false;},setCurrentTaskName(){},setCurrentTaskMax(){},setCurrentTaskValue(){},clearCurrentTask(){}};
 			try{
 				this.retryStatus='Checking current source and pinned native diagnostic tools';
-				const session=await this.capture_session(true,cancel);
+				const session=await this.capture_session(true,cancel,diagnosticToolPins);
 				const result=await runProspectiveDiagnostics({session,outputRoot:ExportHelper.getExportPath(path.join('diagnostics','stormwind')),convertModel:(j,out,c,context)=>this.capture_model(j,out,c,context,helper),cancel,progress:(name,done,total)=>{this.retryStatus=name+' '+done+'/'+total;}});
 				this.retryStatus='DIAGNOSTIC ONLY (not historical retry): '+result.converted+' converted, '+result.failed+' failed. '+result.directory;
 			}catch(e){this.retryStatus='Diagnostic error: '+e.message;}finally{this.retryBusy=false;this.$core.view.isBusy--;}

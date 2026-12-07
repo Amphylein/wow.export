@@ -724,7 +724,9 @@ class M2Exporter {
 	 */
 	async exportAsOBJ(out, exportCollision = false, helper, fileManifest, metin2Profile = false, nativeScaleOverride = undefined, nativeConfigOverride = undefined) {
 		await this.m2.load();
+		if(this.exportContext?.diagnostic)await this.exportContext.diagnostic('m2-header',{vertices:(this.m2.vertices?.length??0)/3,collisionIndices:this.m2.collisionIndices?.length??0,skinCount:this.m2.skins?.length??0,textures:this.m2.textures?.length??0,fx:require('../loaders/M2FxInventory').summarizeM2Fx(this.m2)});
 		const skin = await this.m2.getSkin(0);
+		if(this.exportContext?.diagnostic)await this.exportContext.diagnostic('m2-skin',{indices:skin.indices?.length??0,triangles:skin.triangles?.length??0,subMeshes:skin.subMeshes?.length??0,textureUnits:skin.textureUnits?.length??0});
 
 		const config = this.exportContext?.config ?? nativeConfigOverride ?? core.view.config;
 		const names = this.exportContext?.names ?? listfile;

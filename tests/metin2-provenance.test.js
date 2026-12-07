@@ -35,7 +35,8 @@ async function modelOutput(job,out){
 }
 test('prospective diagnostic uses exactly 12 IDs; successful closures and failed partial observations remain distinct',async()=>fixture(async({tmp,opts,calls,probes})=>{
  const session=await createCaptureSession(opts),keys=[];
- const result=await runProspectiveDiagnostics({session,outputRoot:path.join(tmp,'diagnostics'),convertModel:async(job,out,options,context)=>{
+ await assert.rejects(runProspectiveDiagnostics({session,outputRoot:path.join(tmp,'wrong-tools'),convertModel:async()=>{}}),/diagnostic tool identity mismatch/);
+ const result=await runProspectiveDiagnostics({session,expectedToolPins:{generator:toolFiles.generator,reader:toolFiles.reader},outputRoot:path.join(tmp,'diagnostics'),convertModel:async(job,out,options,context)=>{
   keys.push(job.key);assert.ok(Object.isFrozen(options));assert.equal(options.privateToken,undefined);
   await context.casc.getFile(job.fileDataID,'root');await context.casc.getFile(job.fileDataID+1000000,job.type==='M2'?'skin':'wmo-group');
   if(job.fileDataID===195951){await context.diagnostic('source-geometry',{renderTriangles:0,particleRecords:1});throw Error('No referenced geometry to measure');}
@@ -75,3 +76,47 @@ test('changed root, decoded content mismatch, unannotated read, changed listfile
  let cancelled=false;const e=await createCaptureSession({...opts,cancel:()=>{if(cancelled)throw Error('cancelled');}});cancelled=true;await assert.rejects(e.terrainContext.casc.getFile(1,'root'),/cancelled/);
  const mapped=mapOptions(cfg);assert.ok(Object.isFrozen(mapped));assert.equal(mapped.privateToken,undefined);
 }));
+
+test('captured model bundle feeds independently approved host retry, keeps prior capture and repeated homogeneous lineage',async()=>fixture(async({tmp,opts,casc,producer})=>{
+ const session=await createCaptureSession(opts);
+ const adapter=async(job,out,options,context)=>{
+  await context.casc.getFile(job.fileDataID,'root');context.names.getByID(job.fileDataID);
+  await context.casc.getFile(job.fileDataID+1000,'skin');
+  if(job.fileDataID!==17)throw Error('fixture incomplete');
+  await context.casc.getFile(job.fileDataID+2000,'texture');await modelOutput(job,out);
+ };
+ const exported=await exportTerrainBundle({tiles:[0],mapDir:'azeroth',outputRoot:path.join(tmp,'exports'),config:session.config,capture:session,includeObjectInventory:true,objectScaling:'instance',convertModel:adapter,
+  casc:opts.casc,listfile:opts.listfile,WDTLoader:class{async load(){this.entries=[{rootADT:101,tex0ADT:102,obj0ADT:103}];}},ADTLoader:class{loadTex(){this.texChunks=Array.from({length:256},()=>({layers:[{textureId:0}]}));this.diffuseTextureFileDataIDs=[123];}loadObj(){this.models=[17,18,19].map(id=>({uniqueId:id,mmidEntry:id,scale:1024,flags:0,position:[1,2,3],rotation:[0,0,0]}));}},BLPFile:class{async saveToPNG(file){await fs.writeFile(file,'synthetic png');}},
+  prepare:async(materials,dir,stem,work,config)=>{const file='grass_123.dds',bytes=dds();await fs.writeFile(path.join(work,file),bytes);return {materials:[{...materials[0],gr2Texture:config.metin2TexturePrefix+'/'+file}],files:[file],details:[{sourceFileDataID:123,file,sha256:hash(bytes),width:1,height:1,mips:1,format:'BC3_UNORM'}],roots:[],entries:[]};},mirror:async()=>({enabled:false}),publish:async()=>{}});
+ const root=exported.directory,proof=await inspectCapture(root),before=await snapshot(root);
+ assert.deepEqual(exported.modelExport,{converted:1,failed:2});
+ assert.equal(proof.jobs.find(j=>j.fileDataID===18).closureStatus,'incomplete');
+ const {createRetryRunner,inspectRetryBundle}=require('../src/js/3D/exporters/Metin2MapRetry'),{createHostRetryRunner,verifyHostApproval}=require('../src/js/3D/exporters/Metin2ExportContext');
+ const {readBundle}=require('../src/js/3D/exporters/Metin2MapConvert'),{publishCompletedBundle}=require('../src/js/3D/exporters/Metin2MapExport');
+ // Test-only independent synthetic source graph, not inferred from failed observations.
+ const dep=(id,role)=>({id,role,sha256:hash(sourceBytes(id)),...casc.getFileIdentity(id)});
+ const approval={version:1,sourceBuild:source.product+':'+source.buildKey,profileSha256:proof.profileSha256,originalTools:proof.tools,retryTools:proof.tools,files:before,
+  jobs:Object.fromEntries([17,18,19].map(id=>['M2:'+id,[dep(id,'root'),dep(id+1000,'skin'),dep(id+2000,'texture')]])),
+  host:{profileScope:proof.profileScope,captureRevisionId:proof.revisionId,source,artifactSha256:producer.artifactSha256,packageFiles:producer.packageFiles,names:[],jobNames:Object.fromEntries(proof.jobs.map(j=>[j.key,j.names]))}};
+ const seen=[];
+ const runner=createHostRetryRunner(createRetryRunner({preflight:async c=>c,readBundle,publishBundle:publishCompletedBundle,hashTools:async()=>proof.tools}));
+ const options=(approval,bundleRoot,stillFail)=>{const bytes=JSON.stringify(approval);return {...opts,bundleRoot,approvalBytes:bytes,approvalSha256:hash(bytes),
+  createM2:(data,id,context)=>({exportAsOBJ:async(out,collision,helper,manifest,native,scale)=>{seen.push(id);context.names.getByID(id);await context.casc.getFile(id+1000,'skin');await context.casc.getFile(id+2000,'texture');if(stillFail&&id===19)throw Error('still failed');await modelOutput({key:'M2:'+id,type:'M2',fileDataID:id,scale},out);}})}};
+ const bad={...approval,jobs:{...approval.jobs,'M2:17':[...approval.jobs['M2:17'],dep(999,'texture')]}};
+ await assert.rejects(verifyHostApproval(options(bad,root,false)),/successful closure differs/);
+ const first=await runner(options(approval,root,true));assert.equal(first.converted,2);assert.equal(first.failed,1);assert.deepEqual(seen,[18,19]);assert.deepEqual(await snapshot(root),before);
+ const audit=await inspectRetryBundle({bundleRoot:first.directory});assert.equal(audit.capture.kind,'retry');assert.equal(audit.canRetry,false);
+ const firstSnapshot=await snapshot(first.directory);
+ assert.equal(firstSnapshot['provenance.json'],before['provenance.json']);
+ const next={...approval,files:firstSnapshot,host:{...approval.host,captureRevisionId:audit.capture.revisionId}};
+ const second=await runner(options(next,first.directory,false));assert.equal(second.converted,3);assert.equal(second.failed,0);assert.deepEqual(seen,[18,19,19]);
+ assert.deepEqual(await snapshot(first.directory),firstSnapshot);
+ assert.equal((await inspectRetryBundle({bundleRoot:second.directory})).capture.origin,proof.revisionId);
+}));
+test('approved role and name decisions cannot be silently skipped',async()=>{
+ const {createExportContext}=require('../src/js/3D/exporters/Metin2ExportContext');
+ const args={config:{},dependencies:[{id:1,role:'root'},{id:2,role:'skin'}],names:[],nameAccess:[{kind:'name',key:'alias.skin',value:2}],requireRoles:true,readVerifiedSource:async()=>Buffer.from('x'),wrap:b=>b};
+ const c=createExportContext(args);await c.casc.getFile(1,'root');assert.throws(()=>c.assertComplete(),/role\/name closure/);
+ await c.casc.getFileByName('alias.skin','skin');c.assertComplete();
+ const bad=createExportContext(args);await assert.rejects(bad.casc.getFile(1,'texture'),/unapproved dependency role/);assert.throws(()=>bad.assertVerified(),/unapproved dependency role/);
+});

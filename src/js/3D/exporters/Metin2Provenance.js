@@ -17,6 +17,8 @@ const roles=new Set(['root','skin','wmo-group','texture','animation','wdt','adt-
 // An explicit versioned projection; only these settings reach the static
 // native map path. Do not copy unrelated UI settings/URLs/account credentials.
 const profileScope='metin2-static-map-v1';
+// INT-ACCEPTANCE-2026-12-06: final isolated 6659039 Windows tool pair.
+const diagnosticToolPins=Object.freeze({generator:'c8557c667c0c007e461c4b9b2567bd1aefb76bde3e0c16644b68a8fd8cdbea85',reader:'5b18d8eea75831257d2bb8e22e251fd592730db00829b6a999cb82f98f373d8a'});
 const optionKeys=('metin2Scale metin2IncludeDoodads metin2WritePreview metin2WriteGr2 metin2PreserveFx metin2AnimateUV metin2AnimateColor metin2Billboards metin2Particles metin2WriteRig metin2AnimateWmoDoodads metin2PlatformBone metin2PlatformClip metin2PlatformWhole metin2WriteDDS metin2DDSFormat metin2TexconvPath metin2Gr2ConverterPath metin2GeneratorPath metin2TexturePrefix metin2MirrorDDS metin2DDSMirrorDirectory metin2AllowNonDDS metin2RotationX metin2RotationY metin2RotationZ metin2Pivot metin2PivotX metin2PivotY metin2PivotZ metin2WriteAmphycol modelsExportTextures modelsExportAlpha modelsExportUV2 modelsExportCollision modelsExportWMOGroups modelsExportSkin modelsExportSkel modelsExportBone modelsExportAnim modelsExportAnimations exportM2Bones exportM2Meta exportWMOMeta overwriteFiles pathFormat removePathSpaces enableSharedChildren enableSharedTextures enableAbsoluteCSVPaths').split(' ');
 function mapOptions(config){return immutableJSON(Object.fromEntries(optionKeys.filter(k=>Object.hasOwn(config,k)).map(k=>[k,config[k]])));}
 function parseProducer(bytes,pin,includeModels){
@@ -38,9 +40,10 @@ function sourceFilePin(casc,id){
  if(!p||!(/^[a-f0-9]{32}$/i.test(p.contentKey??''))||!(/^[a-f0-9]{32}$/i.test(p.encodingKey??''))||!Number.isInteger(p.localeFlags)||!Number.isInteger(p.contentFlags))throw fail('invalid root/encoding selection for '+id);
  return immutableJSON(p);
 }
-async function createCaptureSession({config,casc,listfile,wrap,producerBytes,producerDigest,artifactPath,packageRoot,includeModels=false,cancel=()=>{},resolveTools=resolveMapTools,hashTools=toolPins,preflight=preflightMapTools}){
+async function createCaptureSession({config,casc,listfile,wrap,producerBytes,producerDigest,artifactPath,packageRoot,includeModels=false,expectedToolPins=null,cancel=()=>{},resolveTools=resolveMapTools,hashTools=toolPins,preflight=preflightMapTools}){
  if(typeof wrap!=='function'||typeof listfile?.getByID!=='function'||typeof listfile?.getByFilename!=='function')throw fail('source adapters required');
  const producer=parseProducer(producerBytes,producerDigest,includeModels),source=immutableJSON(identity(casc));
+ if(expectedToolPins)for(const [k,v] of Object.entries(expectedToolPins))if(producer.files[k]!==v)throw fail('diagnostic producer tool pin mismatch: '+k);
  assertSourceIdentity(source);if(producer.source)matchSource(casc,producer.source);
  const cfg=mapOptions(config);
  if(cfg.metin2MirrorDDS)throw fail('disable DDS mirror for isolated provenance capture');
@@ -86,8 +89,8 @@ async function createCaptureSession({config,casc,listfile,wrap,producerBytes,pro
     record.observations.push(observed);
    }else{
     const observed={event,...clean(data)};
-    if(event==='generator-failure'&&diagnosticRoot&&typeof data.nativeReport==='string'){
-     const file=record.folder+'.generator.json';await fs.writeFile(path.join(diagnosticRoot,file),data.nativeReport,{flag:'wx'});observed.nativeReportFile=file;observed.nativeReportSha256=sha(data.nativeReport);
+    if(['generator-failure','generator-report'].includes(event)&&diagnosticRoot&&typeof data.nativeReport==='string'){
+     const file=record.folder+'.'+event+'.json';await fs.writeFile(path.join(diagnosticRoot,file),data.nativeReport,{flag:'wx'});observed.nativeReportFile=file;observed.nativeReportSha256=sha(data.nativeReport);
     }
     record.observations.push(observed);
    }
@@ -245,7 +248,8 @@ async function assertNewOutputRoot(outputRoot){
  }
 }
 const diagnosticIDs=Object.freeze(['M2:189904','WMO:108238','WMO:219592','WMO:322057','WMO:326705','WMO:331156','M2:195951','M2:199929','M2:321456','M2:321594','M2:321678','M2:326722']);
-async function runProspectiveDiagnostics({session,outputRoot,convertModel,cancel=()=>{},progress=()=>{}}){
+async function runProspectiveDiagnostics({session,outputRoot,convertModel,cancel=()=>{},progress=()=>{},expectedToolPins=diagnosticToolPins}){
+ for(const [k,v] of Object.entries(expectedToolPins))if(session.tools.files[k]!==v)throw fail('diagnostic tool identity mismatch: '+k);
  await assertNewOutputRoot(outputRoot);
  await fs.mkdir(outputRoot,{recursive:true});
  const root=await fs.mkdtemp(path.join(outputRoot,'stormwind-diagnostic-'));
@@ -263,4 +267,4 @@ async function runProspectiveDiagnostics({session,outputRoot,convertModel,cancel
   e.message+='; isolated diagnostic directory: '+root;throw e;
  }
 }
-module.exports={createCaptureSession,inspectCapture,inspectProvenance,checkCaptureApproval,mapOptions,profileScope,runProspectiveDiagnostics,diagnosticIDs,failureClass,assertNewOutputRoot,sourceFilePin,uniqueNames};
+module.exports={createCaptureSession,inspectCapture,inspectProvenance,checkCaptureApproval,mapOptions,profileScope,runProspectiveDiagnostics,diagnosticIDs,failureClass,assertNewOutputRoot,sourceFilePin,uniqueNames,diagnosticToolPins};

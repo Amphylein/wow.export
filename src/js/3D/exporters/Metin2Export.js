@@ -271,7 +271,9 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
     await run(executable,['exact',path.join(temporary,stem+suffix+'.phys.obj'),target,report,'0.01'],{windowsHide:true,timeout:600000,maxBuffer:1024*1024});
    }catch(e){if(diagnostic){let nativeReport=null;try{nativeReport=await fsp.readFile(report,'utf8');}catch(readError){if(readError.code!=='ENOENT')throw readError;}await diagnostic('generator-failure',{exitCode:e.code??null,stderr:String(e.stderr||e.message).slice(0,4000),nativeReport});}throw new Error('AMPHYCOL generator failed: '+String(e.stderr||e.message).slice(0,2000));}
    cancel();
-   const generated = JSON.parse(await fsp.readFile(report,'utf8'));
+   const nativeReport=await fsp.readFile(report,'utf8');
+   if(diagnostic)await diagnostic('generator-report',{nativeReport});
+   const generated = JSON.parse(nativeReport);
    if(generated.source_triangles!==mesh.triangles||generated.output_triangles!==mesh.triangles||generated.within_budget!==true)
     throw new Error('Generator report does not match the selected original triangles');
    const handle=await fsp.open(target,'r');
@@ -287,7 +289,7 @@ async function exportStatic(out, obj, parts, config, helper, metadata = {}, mate
    try{await fsp.access(validator);}catch(e){if(e.code!=='ENOENT')throw e;hasValidator=false;}
    if(hasValidator){
     try{await run(validator,['validate',target],{windowsHide:true,timeout:120000,maxBuffer:1024*1024});}
-    catch(e){throw new Error('AMPHYCOL reader validation failed: '+String(e.stderr||e.message).slice(0,2000));}
+    catch(e){if(diagnostic)await diagnostic('reader-failure',{exitCode:e.code??null,stderr:String(e.stderr||e.message).slice(0,4000)});throw new Error('AMPHYCOL reader validation failed: '+String(e.stderr||e.message).slice(0,2000));}
     return 'reader-validated';
    }return 'generator-report-and-magic-only';
   }
