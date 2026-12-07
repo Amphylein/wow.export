@@ -3,6 +3,7 @@
 // name decisions and source bytes must be explicitly present in INT evidence.
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const {approvalRecord,profileSha256,retryTerrainBundle,inspectRetryBundle}=require('./Metin2MapRetry');
+const {decodedCascBytes}=require('./Metin2TerrainMaterials');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const fail=m=>Object.assign(Error('Verified export context: '+m),{code:'RETRY_PROVENANCE'});
 const clone=v=>JSON.parse(JSON.stringify(v));
@@ -57,8 +58,7 @@ function createHostRetryRunner(runRetry=retryTerrainBundle){
   cancel();matchSource(casc,approval.host.source);
   const data=await casc.getFile(id,false,true,false,false);
   matchSource(casc,approval.host.source);cancel();
-  if(!Buffer.isBuffer(data?.raw))throw fail('CASC did not return decoded bytes: '+id);
-  return Buffer.from(data.raw);
+  return Buffer.from(decodedCascBytes(data));
  };
  let attempted=0;
  const helper=Object.freeze({isCancelled:()=>{cancel();return false;},setCurrentTaskName:()=>{},setCurrentTaskMax:()=>{},setCurrentTaskValue:()=>{},clearCurrentTask:()=>{}});
