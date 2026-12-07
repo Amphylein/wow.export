@@ -94,6 +94,7 @@ async function exportTerrainBundle({tiles,mapDir,outputRoot,config,casc,listfile
  const cfg={...modelConfig,metin2TexturePrefix:prefix,metin2WriteDDS:true,metin2DDSFormat:'BC3_UNORM',modelsExportAlpha:true};
  progress('Checking native export tools',1,1);
  const base='world/maps/'+mapDir+'/'+mapDir;
+ if(capture)await require('./Metin2Provenance').assertNewOutputRoot(outputRoot);
  await fs.mkdir(outputRoot,{recursive:true});
  const label='wow_'+mapDir.toLowerCase()+'_'+crypto.createHash('sha256').update(sorted.join(',')).digest('hex').slice(0,10)+'_'+crypto.randomBytes(4).toString('hex');
  const final=path.join(outputRoot,label),stage=await fs.mkdtemp(path.join(outputRoot,'.terrain-stage-')),created=[];

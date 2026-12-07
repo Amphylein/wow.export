@@ -15,6 +15,7 @@ const ADTLoader = require('../3D/loaders/ADTLoader');
 const { exportTerrainBundle } = require('../3D/exporters/Metin2MapExport');
 const {inspectRetryBundle}=require('../3D/exporters/Metin2MapRetry');
 const {verifyHostApproval,retryFromHost}=require('../3D/exporters/Metin2ExportContext');
+const {createCaptureSession,runProspectiveDiagnostics}=require('../3D/exporters/Metin2Provenance');
 const RetryBuffer=require('../buffer');
 const retryFS=require('node:fs/promises');
 const {recommendedProfile,missingRecommendedTools}=require('../3D/exporters/Metin2Profiles');
@@ -311,6 +312,16 @@ module.exports = {
 					<span class="header">Metin2 Map Creator</span>
 					<p>Inspect an exported bundle and create a new native terrain map. Existing maps are never overwritten.</p>
 					<fieldset :disabled="$core.view.isBusy" style="border:0; padding:0; margin:0; min-width:0;">
+						<span class="header">New export provenance</span>
+						<label><input type="checkbox" v-model="captureEnabled"/> Capture pinned source and tool evidence for new Metin2 map exports</label>
+						<p v-if="!captureEnabled">Legacy export selected explicitly: no complete provenance, no automatic retry eligibility.</p>
+						<label>Local INT producer manifest (absolute JSON path)</label>
+						<input type="text" v-model="captureProducerFile"/>
+						<label>Independently recorded producer manifest SHA-256</label>
+						<input type="text" v-model="captureProducerDigest"/>
+						<p>Observations are not an INT retry approval. Failed dependency closures stay incomplete.</p>
+						<input type="button" value="Run isolated Stormwind 12-ID diagnostic" @click="run_stormwind_diagnostic"/>
+						<hr/>
 						<label>Terrain bundle</label>
 						<component :is="$components.FileField" v-model="mapCreator.bundle"></component>
 						<hr/>
@@ -447,7 +458,7 @@ module.exports = {
 	`,
 
 	data() {
-		return {mapCreatorOpen:false,mapCreator:{bundle:'',worldScale:96,mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'',waterTypes:'',installModels:false,largeMapAuthoring:false,ymirRoot:'D:/ymir work',propertyDir:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:'',retryAudit:null,retryBundle:'',retryEvidence:'',retryDigest:'',retryApproved:false,retryStatus:'',retryRevision:'',retryBusy:false,retryCancelled:false};
+		return {mapCreatorOpen:false,mapCreator:{bundle:'',worldScale:96,mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'',waterTypes:'',installModels:false,largeMapAuthoring:false,ymirRoot:'D:/ymir work',propertyDir:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:'',retryAudit:null,retryBundle:'',retryEvidence:'',retryDigest:'',retryApproved:false,retryStatus:'',retryRevision:'',retryBusy:false,retryCancelled:false,captureEnabled:true,captureProducerFile:'',captureProducerDigest:''};
 	},
 	computed: {
 		mapCreatorLiquids(){return waterSummary(this.mapCreatorInspection);},
@@ -460,6 +471,30 @@ module.exports = {
 	},
 	methods: {
 		retry_cancel(){if(this.retryCancelled)throw Error('Retry cancelled');},
+		async capture_session(includeModels,cancel){
+			if(!BUILD_RELEASE)throw Error('Use an independently identified packaged exporter for prospective capture');
+			if(!path.isAbsolute(this.captureProducerFile.trim()))throw Error('Set an absolute local INT producer manifest in Map Creator');
+			const artifactPath=path.join(constants.INSTALL_PATH,...(process.platform==='darwin'?['app.js']:['src','app.js']));
+			return createCaptureSession({config:JSON.parse(JSON.stringify(this.$core.view.config)),casc:this.$core.view.casc,listfile,wrap:bytes=>new RetryBuffer(bytes),artifactPath,includeModels,cancel,
+			 producerBytes:await retryFS.readFile(this.captureProducerFile.trim()),producerDigest:this.captureProducerDigest.trim().toLowerCase()});
+		},
+		async capture_model(job,out,nativeConfig,context,helper){
+			const data=context?await context.casc.getFile(job.fileDataID,'root'):await this.$core.view.casc.getFile(job.fileDataID);
+			if(job.type==='M2')await new M2Exporter(data,[],job.fileDataID,context).exportAsOBJ(out,false,helper,[],true,job.scale,nativeConfig);
+			else if(job.type==='WMO')await new WMOExporter(data,job.fileDataID,context).exportAsOBJ(out,helper,[],false,true,job.scale,nativeConfig);
+			else throw Error('Unsupported map model type');
+		},
+		async run_stormwind_diagnostic(){
+			if(this.$core.view.isBusy)return;
+			this.retryBusy=true;this.retryCancelled=false;this.$core.view.isBusy++;
+			const cancel=()=>this.retry_cancel(),helper={isCancelled:()=>{cancel();return false;},setCurrentTaskName(){},setCurrentTaskMax(){},setCurrentTaskValue(){},clearCurrentTask(){}};
+			try{
+				this.retryStatus='Checking current source and pinned native diagnostic tools';
+				const session=await this.capture_session(true,cancel);
+				const result=await runProspectiveDiagnostics({session,outputRoot:ExportHelper.getExportPath(path.join('diagnostics','stormwind')),convertModel:(j,out,c,context)=>this.capture_model(j,out,c,context,helper),cancel,progress:(name,done,total)=>{this.retryStatus=name+' '+done+'/'+total;}});
+				this.retryStatus='DIAGNOSTIC ONLY (not historical retry): '+result.converted+' converted, '+result.failed+' failed. '+result.directory;
+			}catch(e){this.retryStatus='Diagnostic error: '+e.message;}finally{this.retryBusy=false;this.$core.view.isBusy--;}
+		},
 		async retry_options(){
 			const bundleRoot=this.mapCreator.bundle.trim();
 			if(!path.isAbsolute(bundleRoot)||!path.isAbsolute(this.retryEvidence.trim()))throw Error('Select absolute bundle and evidence paths');
@@ -880,21 +915,14 @@ module.exports = {
 			const helper = new ExportHelper(1, 'Metin2 terrain bundle');
 			helper.start();
 			try {
+				const cancel=()=>{if(this.$core.view.exportCancelled)throw Error('Export cancelled');};
+				const capture=this.captureEnabled?await this.capture_session(includeModels,cancel):null;
 				const result = await exportTerrainBundle({
-					tiles, mapDir: selected_map_dir, includeObjectInventory, objectScaling,
-					convertModel: includeModels ? async (job, out, nativeConfig) => {
-						const data = await this.$core.view.casc.getFile(job.fileDataID);
-						if (job.type === 'M2') {
-							const exporter = new M2Exporter(data, [], job.fileDataID);
-							await exporter.exportAsOBJ(out, false, helper, [], true, job.scale, nativeConfig);
-						} else {
-							const exporter = new WMOExporter(data, job.fileDataID);
-							await exporter.exportAsOBJ(out, helper, [], false, true, job.scale, nativeConfig);
-						}
-					} : null,
+					tiles, mapDir: selected_map_dir, includeObjectInventory, objectScaling,capture,
+					convertModel: includeModels ? (job,out,nativeConfig,context)=>this.capture_model(job,out,nativeConfig,context??null,helper) : null,
 					outputRoot: ExportHelper.getExportPath(path.join('maps', selected_map_dir, 'metin2')),
-					config: this.$core.view.config, casc: this.$core.view.casc, listfile, WDTLoader, ADTLoader, BLPFile,
-					cancel: () => { if (this.$core.view.exportCancelled) throw Error('Export cancelled'); },
+					config: capture?.config??this.$core.view.config, casc: this.$core.view.casc, listfile, WDTLoader, ADTLoader, BLPFile,
+					cancel,
 					progress: (name, value, max) => {
 						helper.setCurrentTaskName(name);
 						helper.setCurrentTaskMax(max);
@@ -905,7 +933,7 @@ module.exports = {
 				this.mapCreatorOpen=true;
 				this.mapCreatorInspection=null;
 				this.mapCreatorInspectedBundle='';
-				this.mapCreatorStatus=(result.incomplete?'INCOMPLETE bundle: some requested objects or models are missing. Inspect reports before creating a partial map.':'Bundle exported. Inspect it to create a map.')+(result.modelExport?' Models: '+result.modelExport.converted+' converted, '+result.modelExport.failed+' failed. See objects/model-export.json.':'');
+				this.mapCreatorStatus=(result.incomplete?'INCOMPLETE bundle: some requested objects or models are missing. Inspect reports before creating a partial map.':'Bundle exported. Inspect it to create a map.')+(result.modelExport?' Models: '+result.modelExport.converted+' converted, '+result.modelExport.failed+' failed. See objects/model-export.json.':'')+(capture?' Provenance observations: provenance.json (not an approval).':' Legacy unpinned export; no automatic retry eligibility.');
 				const stream = this.$core.openLastExportStream();
 				try { if(!result.incomplete)await stream?.writeLine('METIN2_TERRAIN:' + result.directory); }
 				finally { stream?.close(); }

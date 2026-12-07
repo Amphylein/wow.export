@@ -167,9 +167,17 @@ async function inspectCapture(root,cancel=()=>{}){
  if(!same(files,record.files))throw fail('provenance snapshot differs');
  return record;
 }
+async function assertNewOutputRoot(outputRoot){
+ if(!path.isAbsolute(outputRoot))throw fail('absolute export output root required');
+ for(let dir=path.resolve(outputRoot);;dir=path.dirname(dir)){
+  let st;try{st=await fs.lstat(dir);}catch(e){if(e.code!=='ENOENT')throw e;}
+  if(st){if(!st.isDirectory()||st.isSymbolicLink())throw fail('non-plain output ancestor: '+dir);for(const name of ['terrain-bundle.json','provenance.json','diagnostic-models.json']){try{await fs.lstat(path.join(dir,name));throw fail('output root must not be within an existing bundle/diagnostic: '+dir);}catch(e){if(e.code!=='ENOENT')throw e;}}}
+  if(path.dirname(dir)===dir)break;
+ }
+}
 const diagnosticIDs=Object.freeze(['M2:189904','WMO:108238','WMO:219592','WMO:322057','WMO:326705','WMO:331156','M2:195951','M2:199929','M2:321456','M2:321594','M2:321678','M2:326722']);
 async function runProspectiveDiagnostics({session,outputRoot,convertModel,cancel=()=>{},progress=()=>{}}){
- if(!path.isAbsolute(outputRoot))throw fail('absolute diagnostic output root required');
+ await assertNewOutputRoot(outputRoot);
  await fs.mkdir(outputRoot,{recursive:true});
  const root=await fs.mkdtemp(path.join(outputRoot,'stormwind-diagnostic-'));
  try{
@@ -186,4 +194,4 @@ async function runProspectiveDiagnostics({session,outputRoot,convertModel,cancel
   e.message+='; isolated diagnostic directory: '+root;throw e;
  }
 }
-module.exports={createCaptureSession,inspectCapture,mapOptions,profileScope,runProspectiveDiagnostics,diagnosticIDs,failureClass};
+module.exports={createCaptureSession,inspectCapture,mapOptions,profileScope,runProspectiveDiagnostics,diagnosticIDs,failureClass,assertNewOutputRoot,sourceFilePin};
