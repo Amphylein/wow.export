@@ -3,6 +3,7 @@
 // name decisions and source bytes must be explicitly present in INT evidence.
 const fs=require('node:fs/promises'),path=require('node:path'),crypto=require('node:crypto');
 const {approvalRecord,profileSha256,retryTerrainBundle,inspectRetryBundle}=require('./Metin2MapRetry');
+const {decodedCascBytes}=require('./Metin2TerrainMaterials');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const fail=m=>Object.assign(Error('Verified export context: '+m),{code:'RETRY_PROVENANCE'});
 const clone=v=>JSON.parse(JSON.stringify(v));
@@ -72,8 +73,7 @@ function createHostRetryRunner(runRetry=retryTerrainBundle){
   const pin=sourcePins.get(id),checkPin=()=>{if(captureProof){if(!pin)throw fail('missing source pin: '+id);const actual=require('./Metin2Provenance').sourceFilePin(casc,id);if(Object.keys(pin).some(k=>actual[k]!==pin[k]))throw fail('root/encoding dependency mismatch: '+id);}};
   checkPin();const data=pin?await casc.getFile(id,false,true,false,false,pin.contentKey):await casc.getFile(id,false,true,false,false);
   checkPin();matchSource(casc,approval.host.source);cancel();
-  if(!Buffer.isBuffer(data?.raw))throw fail('CASC did not return decoded bytes: '+id);
-  const bytes=Buffer.from(data.raw);if(pin&&crypto.createHash('md5').update(bytes).digest('hex')!==pin.contentKey.toLowerCase())throw fail('decoded content key mismatch: '+id);return bytes;
+  const bytes=Buffer.from(decodedCascBytes(data));if(pin&&crypto.createHash('md5').update(bytes).digest('hex')!==pin.contentKey.toLowerCase())throw fail('decoded content key mismatch: '+id);return bytes;
  };
  let attempted=0;
  const helper=Object.freeze({isCancelled:()=>{cancel();return false;},setCurrentTaskName:()=>{},setCurrentTaskMax:()=>{},setCurrentTaskValue:()=>{},clearCurrentTask:()=>{}});

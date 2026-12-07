@@ -20,7 +20,7 @@ async function fixture(fn){
   const producerBytes=JSON.stringify(producer),calls=[],names=new Map([[100,'world/maps/azeroth/azeroth.wdt']]);
   const casc={getBuildKey:()=>source.buildKey,getBuildName:()=>source.buildName,build:{Product:source.product},locale:source.locale,buildConfig:{root:source.root,encoding:source.encoding},
    getFileIdentity:id=>({contentKey:hash(sourceBytes(id),'md5'),encodingKey:hash('encoded '+id,'md5'),localeFlags:2,contentFlags:0}),
-   getFile:async(...a)=>{calls.push(a);assert.deepEqual(a.slice(1,5),[false,true,false,false]);assert.equal(a[5],hash(sourceBytes(a[0]),'md5'));return {raw:sourceBytes(a[0])};}};
+   getFile:async(...a)=>{calls.push(a);assert.deepEqual(a.slice(1,5),[false,true,false,false]);assert.equal(a[5],hash(sourceBytes(a[0]),'md5'));return {raw:Buffer.alloc(1),processAllBlocks(){this.raw=sourceBytes(a[0]);}};}};
   const listfile={getByID:id=>names.get(id)??('world/model_'+id+'.m2'),getByFilename:n=>[...names].find(([,name])=>name===n)?.[0]};
   let probes=0;
   const opts={config:{...cfg},casc,listfile,wrap:b=>({raw:b,writeToFile:f=>fs.writeFile(f,b)}),producerBytes,producerDigest:hash(producerBytes),artifactPath,packageRoot,includeModels:true,

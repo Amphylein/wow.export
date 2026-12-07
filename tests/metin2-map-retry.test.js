@@ -210,7 +210,7 @@ test('actual host runner enforces strict CASC calls and uses only failed model a
  const artifact=path.join(tmp,'app.js');await fs.writeFile(artifact,'fixture packaged app');
  const source={buildKey:'fixture-build-key',buildName:'fixture-build',product:'wow',locale:2,root:'root-key',encoding:'encoding-key'},calls=[],jobs=[],progress=[];
  const casc={getBuildKey:()=>source.buildKey,getBuildName:()=>source.buildName,build:{Product:source.product},locale:source.locale,buildConfig:{root:source.root,encoding:source.encoding},
-  getFile:async(...a)=>{calls.push(a);assert.deepEqual(a.slice(1),[false,true,false,false]);return {raw:Buffer.from('source '+a[0])};}};
+  getFile:async(...a)=>{calls.push(a);assert.deepEqual(a.slice(1),[false,true,false,false]);return {raw:Buffer.alloc(1),processAllBlocks(){this.raw=Buffer.from('source '+a[0]);}};}};
  const evidence={...approved,sourceBuild:source.product+':'+source.buildKey,host:{source,artifactSha256:sha('fixture packaged app'),names:[17,18,19].map(id=>({id,name:'model'+id+'.m2'}))}},bytes=JSON.stringify(evidence);
  const runner=createHostRetryRunner(make());
  const createM2=(data,id,context)=>({exportAsOBJ:async(out,collision,helper,manifest,native,scale,config)=>{

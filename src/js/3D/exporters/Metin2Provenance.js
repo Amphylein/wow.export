@@ -7,6 +7,7 @@ const {createExportContext,identity,matchSource}=require('./Metin2ExportContext'
 const {canonical,immutableJSON,toolPins,fileHash,snapshot,verifyAsset,profileSha256}=require('./Metin2MapRetry');
 const {resolveMapTools,preflightMapTools}=require('./Metin2NativeAdapters');
 const {assetExportProfile,modelJobs,exportMapModels}=require('./Metin2MapAssets');
+const {decodedCascBytes}=require('./Metin2TerrainMaterials');
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex');
 const digest=v=>sha(canonical(v));
 const isSha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
@@ -103,8 +104,7 @@ async function createCaptureSession({config,casc,listfile,wrap,producerBytes,pro
     const raw=await casc.getFile(id,false,true,false,false,pin.contentKey);
     matchSource(casc,source);
     if(!same(sourceFilePin(casc,id),pin))throw fail('root/encoding decision changed during read: '+id);
-    if(!Buffer.isBuffer(raw?.raw))throw fail('CASC returned no decoded buffer: '+id);
-    const bytes=Buffer.from(raw.raw);
+    const bytes=Buffer.from(decodedCascBytes(raw));
     if(crypto.createHash('md5').update(bytes).digest('hex')!==pin.contentKey.toLowerCase())throw fail('decoded content key mismatch: '+id);
     const proof={...pin,sha256:sha(bytes),size:bytes.length};
     if(sourceByID.has(id)&&!same(sourceByID.get(id),proof))throw fail('decoded dependency changed: '+id);
