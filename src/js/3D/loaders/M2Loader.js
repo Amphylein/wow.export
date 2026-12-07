@@ -25,7 +25,8 @@ class M2Loader {
 	 * Construct a new M2Loader instance.
 	 * @param {BufferWrapper} data 
 	 */
-	constructor(data) {
+	constructor(data, exportContext = null) {
+		this.exportContext = exportContext;
 		this.data = data;
 		this.isLoaded = false;
 		this.animFiles = new Map();
@@ -120,7 +121,7 @@ class M2Loader {
 					if ((this.flags & 0x200000) === 0x200000 || this.skeletonFileID > 0)
 						animIsChunked = true;
 
-					const loader = new ANIMLoader(await core.view.casc.getFile(fileDataID));
+					const loader = new ANIMLoader(await (this.exportContext?.casc ?? core.view.casc).getFile(fileDataID));
 					await loader.load(animIsChunked);
 
 					if (loader.skeletonBoneData !== undefined)
@@ -183,7 +184,7 @@ class M2Loader {
 				animIsChunked = true;
 
 			try {
-				const loader = new ANIMLoader(await core.view.casc.getFile(fileDataID));
+				const loader = new ANIMLoader(await (this.exportContext?.casc ?? core.view.casc).getFile(fileDataID));
 				await loader.load(animIsChunked);
 
 				// store .anim data
@@ -277,10 +278,10 @@ class M2Loader {
 		this.lodSkins = new Array(lodSkinCount);
 
 		for (let i = 0; i < this.viewCount; i++)
-			this.skins[i] = new Skin(this.data.readUInt32LE());
+			this.skins[i] = new Skin(this.data.readUInt32LE(), this.exportContext);
 
 		for (let i = 0; i < lodSkinCount; i++)
-			this.lodSkins[i] = new Skin(this.data.readUInt32LE());
+			this.lodSkins[i] = new Skin(this.data.readUInt32LE(), this.exportContext);
 	}
 
 	/**
@@ -795,7 +796,7 @@ class M2Loader {
 				fileName.replace('\0', ''); // Remove NULL characters.
 
 				if (fileName.length > 0)
-					texture.setFileName(fileName);
+					this.exportContext ? (texture.fileDataID = this.exportContext.names.getByFilename(fileName)) : texture.setFileName(fileName);
 
 				this.data.seek(pos);
 			}

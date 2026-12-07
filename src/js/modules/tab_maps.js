@@ -13,6 +13,10 @@ const WDTLoader = require('../3D/loaders/WDTLoader');
 const ADTExporter = require('../3D/exporters/ADTExporter');
 const ADTLoader = require('../3D/loaders/ADTLoader');
 const { exportTerrainBundle } = require('../3D/exporters/Metin2MapExport');
+const {inspectRetryBundle}=require('../3D/exporters/Metin2MapRetry');
+const {verifyHostApproval,retryFromHost}=require('../3D/exporters/Metin2ExportContext');
+const RetryBuffer=require('../buffer');
+const retryFS=require('node:fs/promises');
 const {recommendedProfile,missingRecommendedTools}=require('../3D/exporters/Metin2Profiles');
 const {captureTerrainMaterials}=require('../3D/exporters/Metin2TerrainMaterials');
 const {mapCreatorArgs,waterSummary,runMapWorker}=require('../3D/exporters/Metin2MapCreator');
@@ -309,6 +313,24 @@ module.exports = {
 					<fieldset :disabled="$core.view.isBusy" style="border:0; padding:0; margin:0; min-width:0;">
 						<label>Terrain bundle</label>
 						<component :is="$components.FileField" v-model="mapCreator.bundle"></component>
+						<hr/>
+						<span class="header">Retry failed models</span>
+						<input type="button" value="Read-only retry inspection" @click="inspect_retry_bundle" :disabled="!mapCreator.bundle.trim()"/>
+						<div v-if="retryAudit && retryBundle===mapCreator.bundle.trim()">
+							<p>{{retryAudit.bundle.converted}} verified successful | {{retryAudit.bundle.failed}} failed</p>
+							<p>Provenance: {{retryApproved?'Approved evidence checked; native/source verification still required':'NOT APPROVED'}}</p>
+							<p v-if="!retryApproved">Historical source, options, tool and dependency proof required.</p>
+							<details v-if="retryAudit.bundle.failed"><summary>Failed model jobs</summary><p v-for="job in retryAudit.observedJobs.filter(j=>j.status==='failed')" :key="job.key" style="overflow-wrap:anywhere;">{{job.key}}: {{job.error}}</p></details>
+							<label>INT-approved evidence JSON (absolute file path)</label>
+							<input type="text" v-model="retryEvidence" @input="retryApproved=false"/>
+							<label>Independently recorded INT SHA-256</label>
+							<input type="text" v-model="retryDigest" @input="retryApproved=false"/>
+							<input type="button" value="Verify approved evidence" @click="check_retry_evidence"/>
+							<input type="button" value="Retry failed models into new revision" :disabled="!retryApproved" @click="run_retry"/>
+						</div>
+						<p style="white-space:pre-wrap;overflow-wrap:anywhere;">{{retryStatus}}</p>
+						<input v-if="retryRevision" type="button" value="Use new bundle revision" @click="use_retry_revision"/>
+						<hr/>
 						<label>World scale (cm per WoW unit)</label>
 						<input type="number" min="60" max="110" step="1" v-model.number="mapCreator.worldScale" @input="mapCreatorInspection=null"/>
 						<p>96 = original import. Other scales require Native Instance Scaling for model placement. Re-inspect after changing scale.</p>
@@ -362,6 +384,7 @@ module.exports = {
 						<input type="button" value="Create Metin2 map" :disabled="!mapCreatorCanCreate" @click="run_map_creator(false)"/>
 						<input v-if="mapCreatorOutput" type="button" value="Open generated map folder" @click="open_map_creator_output"/>
 					</fieldset>
+					<input v-if="retryBusy" type="button" value="Cancel retry / inspection" @click="retryCancelled=true"/>
 					<p style="white-space:pre-wrap; overflow-wrap:anywhere;">{{mapCreatorStatus}}</p>
 				</template>
 
@@ -424,7 +447,7 @@ module.exports = {
 	`,
 
 	data() {
-		return {mapCreatorOpen:false,mapCreator:{bundle:'',worldScale:96,mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'',waterTypes:'',installModels:false,largeMapAuthoring:false,ymirRoot:'D:/ymir work',propertyDir:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:''};
+		return {mapCreatorOpen:false,mapCreator:{bundle:'',worldScale:96,mapParent:'D:/ymir work',mapName:'metin2_map_wow_test',textureSets:'D:/ymir work/textureset',dds:'',environmentDir:'D:/ymir work/environment',environment:'',waterTypes:'',installModels:false,largeMapAuthoring:false,ymirRoot:'D:/ymir work',propertyDir:''},mapCreatorInspection:null,mapCreatorInspectedBundle:'',mapCreatorStatus:'',mapCreatorOutput:'',retryAudit:null,retryBundle:'',retryEvidence:'',retryDigest:'',retryApproved:false,retryStatus:'',retryRevision:'',retryBusy:false,retryCancelled:false};
 	},
 	computed: {
 		mapCreatorLiquids(){return waterSummary(this.mapCreatorInspection);},
@@ -436,6 +459,42 @@ module.exports = {
 		}
 	},
 	methods: {
+		retry_cancel(){if(this.retryCancelled)throw Error('Retry cancelled');},
+		async retry_options(){
+			const bundleRoot=this.mapCreator.bundle.trim();
+			if(!path.isAbsolute(bundleRoot)||!path.isAbsolute(this.retryEvidence.trim()))throw Error('Select absolute bundle and evidence paths');
+			if(!BUILD_RELEASE)throw Error('Use an independently approved packaged exporter build for native retry');
+			const artifactPath=path.join(constants.INSTALL_PATH,...(process.platform==='darwin'?['app.js']:['src','app.js']));
+			const config=JSON.parse(JSON.stringify(this.$core.view.config)),casc=this.$core.view.casc;
+			return {bundleRoot,approvalBytes:await retryFS.readFile(this.retryEvidence.trim()),approvalSha256:this.retryDigest.trim().toLowerCase(),config,casc,artifactPath,cancel:()=>this.retry_cancel(),
+			 progress:(name,done,total)=>{this.retryStatus=name+' '+done+'/'+total;},wrap:bytes=>new RetryBuffer(bytes),
+			 createM2:(data,id,context)=>new M2Exporter(data,[],id,context),createWMO:(data,id,context)=>new WMOExporter(data,id,context)};
+		},
+		async inspect_retry_bundle(){
+			if(this.$core.view.isBusy)return;
+			this.retryBusy=true;this.retryCancelled=false;this.retryApproved=false;this.retryAudit=null;this.retryRevision='';this.$core.view.isBusy++;
+			try{
+				const bundleRoot=this.mapCreator.bundle.trim();if(!path.isAbsolute(bundleRoot))throw Error('Select an absolute bundle directory');
+				const audit=await inspectRetryBundle({bundleRoot,cancel:()=>this.retry_cancel(),progress:(name,done,total)=>{this.retryStatus=name+' '+done+'/'+total;}});
+				this.retryAudit=audit;this.retryBundle=bundleRoot;this.retryStatus='Read-only inspection complete. '+audit.bundle.converted+' verified, '+audit.bundle.failed+' failed. No retry approval inferred.';
+			}catch(e){this.retryStatus='Error: '+e.message;}finally{this.retryBusy=false;this.$core.view.isBusy--;}
+		},
+		async check_retry_evidence(){
+			if(this.$core.view.isBusy)return;
+			this.retryBusy=true;this.retryCancelled=false;this.retryApproved=false;this.$core.view.isBusy++;
+			try{const o=await this.retry_options(),v=await verifyHostApproval(o);this.retryAudit=v.audit;this.retryBundle=o.bundleRoot;this.retryApproved=true;this.retryStatus='Evidence digest, snapshot, source identity, options and packaged artifact match. Full native and dependency checks run before retry.';}
+			catch(e){this.retryStatus='Blocked: '+e.message;}finally{this.retryBusy=false;this.$core.view.isBusy--;}
+		},
+		async run_retry(){
+			if(this.$core.view.isBusy||!this.retryApproved||this.retryBundle!==this.mapCreator.bundle.trim())return;
+			this.retryBusy=true;this.retryCancelled=false;this.retryRevision='';this.$core.view.isBusy++;
+			try{
+				const result=await retryFromHost(await this.retry_options());this.retryRevision=result.directory;
+				this.retryStatus=(result.incomplete?'INCOMPLETE revision':'Verified revision')+': '+result.preserved+' preserved, '+result.attempted+' attempted, '+(result.converted-result.preserved)+' recovered, '+result.failed+' failed. '+result.directory+' | Details: retry-report.json';
+			}catch(e){this.retryStatus='Error: '+e.message;}
+			finally{this.retryApproved=false;this.retryBusy=false;this.$core.view.isBusy--;}
+		},
+		use_retry_revision(){if(!this.retryRevision||this.$core.view.isBusy)return;this.mapCreator.bundle=this.retryRevision;this.mapCreatorInspection=null;this.mapCreatorInspectedBundle='';this.mapCreator.largeMapAuthoring=false;this.retryAudit=null;this.retryApproved=false;this.retryStatus='New revision selected. Inspect before creating a new map.';},
 		async capture_terrain_materials(){
 			if(this.$core.view.isBusy)return;
 			const helper=new ExportHelper(1,'Terrain material pack');helper.start();

@@ -51,6 +51,8 @@ jobs:
           node --test tests/metin2-package-lock.test.js tests/metin2-map-worker-package.test.js
           if ($LASTEXITCODE -ne 0) { throw 'Dependency/worker package tests failed' }
       - run: bun build.js win-x64
+      - name: Run real host regression in packaged NW.js runtime
+        run: node tests/run-metin2-retry-nw-smoke.cjs bin/win-x64
       - uses: actions/upload-artifact@v7
         with:
           name: wow-export-metin2-win-x64

@@ -56,8 +56,10 @@ function checkModelReport(job,report){
  if(report.collisionTriangles===0&&report.amphycolWritten)throw Error('Unexpected collision output');
  return report.collisionTriangles>0?'generated':'no-source-collision';
 }
-async function exportMapModels(inventory,{io,join,root,convert,hash=null,cancel=()=>{},progress=()=>{},objectScaling='baked'}){
- const jobs=modelJobs(inventory,objectScaling),assets=[];
+async function exportMapModels(inventory,{io,join,root,convert,hash=null,cancel=()=>{},progress=()=>{},objectScaling='baked',jobKeys=null,fatalError=()=>false}){
+ const all=modelJobs(inventory,objectScaling),assets=[];
+ if(jobKeys!==null&&(!(jobKeys instanceof Set)||!jobKeys.size||[...jobKeys].some(k=>!all.some(j=>j.key===k))))throw Error('Invalid retry job selection');
+ const jobs=jobKeys===null?all:all.filter(j=>jobKeys.has(j.key));
  await io.mkdir(root);
  for(let i=0;i<jobs.length;i++){
   cancel();const j=jobs[i],dir=join(root,j.folder),stem=j.stem+'.metin2';
@@ -82,6 +84,7 @@ async function exportMapModels(inventory,{io,join,root,convert,hash=null,cancel=
   }catch(e){
    await io.rm(dir,{recursive:true,force:true});
    cancel();
+   if(fatalError(e))throw e;
    assets.push({...j,status:'failed',error:String(e.message||e).slice(0,1000)});
   }
  }

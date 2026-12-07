@@ -29,8 +29,9 @@ class M2Exporter {
 	 * @param {Array} variantTextures
 	 * @param {number} fileDataID
 	 */
-	constructor(data, variantTextures, fileDataID) {
-		this.m2 = new M2Loader(data);
+	constructor(data, variantTextures, fileDataID, exportContext = null) {
+		this.exportContext = exportContext;
+		this.m2 = new M2Loader(data, exportContext);
 		this.fileDataID = fileDataID;
 		this.variantTextures = variantTextures;
 		this.dataTextures = new Map();
@@ -88,7 +89,9 @@ class M2Exporter {
 	 * @returns {Map<number, string>}
 	 */
 	async exportTextures(out, raw = false, mtl = null, helper, fullTexPaths = false, glbMode = false, metin2Profile = false) {
-		const config = core.view.config;
+		const config = this.exportContext?.config ?? core.view.config;
+		const names = this.exportContext?.names ?? listfile;
+		const casc = this.exportContext?.casc ?? core.view.casc;
 		const validTextures = new Map();
 		const texture_buffers = new Map();
 		const files_to_cleanup = [];
@@ -131,6 +134,7 @@ class M2Exporter {
 					matPath: texPath
 				});
 			} catch (e) {
+				if (this.exportContext) throw e;
 				log.write('Failed to export data texture %d for M2: %s', textureName, e.message);
 			}
 
@@ -175,13 +179,13 @@ class M2Exporter {
 
 					// Default MTL name to the file ID (prefixed for Maya).
 					let matName = 'mat_' + texFileDataID;
-					let fileName = listfile.getByID(texFileDataID);
+					let fileName = names.getByID(texFileDataID);
 
 					if (!metin2Profile && fileName !== undefined) {
 						matName = 'mat_' + path.basename(fileName.toLowerCase(), '.blp');
 
 						// Remove spaces from material name for MTL compatibility.
-						if (core.view.config.removePathSpaces)
+						if (config.removePathSpaces)
 							matName = matName.replace(/\s/g, '');
 					}
 
@@ -193,7 +197,7 @@ class M2Exporter {
 								fileName = ExportHelper.replaceExtension(fileName, '.png');
 						} else {
 							// Handle unknown files.
-							fileName = listfile.formatUnknownFile(texFile);
+							fileName = names.formatUnknownFile(texFile);
 						}
 
 						texPath = ExportHelper.getExportPath(fileName);
@@ -204,7 +208,7 @@ class M2Exporter {
 
 					if (glbMode && !raw) {
 						// glb mode: convert to PNG buffer without writing
-						const data = await core.view.casc.getFile(texFileDataID);
+						const data = await casc.getFile(texFileDataID);
 						const blp = new BLPFile(data);
 						const png_buffer = blp.toPNG(useAlpha ? 0b1111 : 0b0111);
 						texture_buffers.set(texFileDataID, png_buffer);
@@ -213,7 +217,7 @@ class M2Exporter {
 						if (!file_existed)
 							files_to_cleanup.push(texPath);
 					} else if (metin2Profile || config.overwriteFiles || !file_existed) {
-						const data = await core.view.casc.getFile(texFileDataID);
+						const data = await casc.getFile(texFileDataID);
 						log.write('Exporting M2 texture %d -> %s', texFileDataID, texPath);
 
 						if (raw === true) {
@@ -238,6 +242,7 @@ class M2Exporter {
 						matPath: texPath
 					});
 				} catch (e) {
+				if (this.exportContext) throw e;
 					log.write('Failed to export texture %d for M2: %s', texFileDataID, e.message);
 				}
 			}
@@ -721,11 +726,14 @@ class M2Exporter {
 		await this.m2.load();
 		const skin = await this.m2.getSkin(0);
 
-		const config = nativeConfigOverride ?? core.view.config;
+		const config = this.exportContext?.config ?? nativeConfigOverride ?? core.view.config;
+		const names = this.exportContext?.names ?? listfile;
+		const casc = this.exportContext?.casc ?? core.view.casc;
+		if (this.exportContext && (!metin2Profile || exportCollision || config.metin2WriteRig || this.dataTextures.size)) throw Error('Verified retry supports static native export only');
 		if (metin2Profile && (this.posedVertices || this.equipmentModels?.length))
 			throw new Error('Metin2 static export requires bind pose and no equipment');
-		const exportMeta = core.view.config.exportM2Meta;
-		const exportBones = core.view.config.exportM2Bones;
+		const exportMeta = config.exportM2Meta;
+		const exportBones = config.exportM2Bones;
 
 		const obj = new OBJWriter(out);
 		obj.flip_uvs = true;
@@ -744,7 +752,7 @@ class M2Exporter {
 		obj.setNormalArray(this.posedNormals ?? this.m2.normals);
 		obj.addUVArray(this.m2.uv);
 
-		if (core.view.config.modelsExportUV2)
+		if (config.modelsExportUV2)
 			obj.addUVArray(this.m2.uv2);
 
 		// Textures
@@ -758,17 +766,17 @@ class M2Exporter {
 
 		// Export bone data to a separate JSON file due to the excessive size.
 		// A normal meta-data file is around 8kb without bones, 65mb with bones.
-		if (exportBones) {
+		if (exportBones && !this.exportContext) {
 			const json = new JSONWriter(ExportHelper.replaceExtension(out, '_bones.json'));
 
 			if (this.m2.skeletonFileID) {
-				const skel_file = await core.view.casc.getFile(this.m2.skeletonFileID);
+				const skel_file = await casc.getFile(this.m2.skeletonFileID);
 				const skel = new SKELLoader(skel_file);
 	
 				await skel.load();
 	
 				if (skel.parent_skel_file_id > 0) {
-					const parent_skel_file = await core.view.casc.getFile(skel.parent_skel_file_id);
+					const parent_skel_file = await casc.getFile(skel.parent_skel_file_id);
 					const parent_skel = new SKELLoader(parent_skel_file);
 					await parent_skel.load();
 	
@@ -787,7 +795,7 @@ class M2Exporter {
 			await json.write(config.overwriteFiles);
 		}
 
-		if (exportMeta) {
+		if (exportMeta && !this.exportContext) {
 			const json = new JSONWriter(ExportHelper.replaceExtension(out, '.json'));
 
 			// Clone the submesh array and add a custom 'enabled' property
@@ -807,7 +815,7 @@ class M2Exporter {
 				const textureEntry = validTextures.get(texture.fileDataID);
 
 				textures[i] = Object.assign({
-					fileNameInternal: listfile.getByID(texture.fileDataID),
+					fileNameInternal: names.getByID(texture.fileDataID),
 					fileNameExternal: textureEntry?.matPathRelative,
 					mtlName: textureEntry?.matName
 				}, texture);
@@ -815,7 +823,7 @@ class M2Exporter {
 
 			json.addProperty('fileType', 'm2');
 			json.addProperty('fileDataID', this.fileDataID);
-			json.addProperty('fileName', listfile.getByID(this.fileDataID));
+			json.addProperty('fileName', names.getByID(this.fileDataID));
 			json.addProperty('internalName', this.m2.name);
 			json.addProperty('textures', textures);
 			json.addProperty('textureTypes', this.m2.textureTypes);
@@ -891,10 +899,10 @@ class M2Exporter {
 		if (!mtl.isEmpty)
 			obj.setMaterialLibrary(path.basename(mtl.out));
 
-		await obj.write(config.overwriteFiles);
+		if (!this.exportContext) await obj.write(config.overwriteFiles);
 		fileManifest?.push({ type: 'OBJ', fileDataID: this.fileDataID, file: obj.out });
 
-		await mtl.write(config.overwriteFiles);
+		if (!this.exportContext) await mtl.write(config.overwriteFiles);
 		fileManifest?.push({ type: 'MTL', fileDataID: this.fileDataID, file: mtl.out });
 
 		if (exportCollision) {
