@@ -2,6 +2,7 @@
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const {inspectDDS}=require('./Metin2DDSValidation');
 const {readBundle,validateBundleTextureSet}=require('./Metin2MapConvert');
+const {installedEntries,remapTextureSet}=require('./Metin2TerrainDDSMapping');
 const hash=v=>crypto.createHash('sha256').update(v).digest('hex');
 // Legacy BC3 has 8 alpha bytes followed by 8 color bytes in every 16-byte block.
 // Equal endpoints 255 with all indices zero are fully opaque, including mip tails.
@@ -14,15 +15,7 @@ function opaqueBC3(input){
  return out;
 }
 function replaceTerrainPaths(text,entries,mapping,prefix,files){
- validateBundleTextureSet(text,entries,mapping,prefix);
- let next=text;
- for(const entry of entries){
-  const name=files.get(entry.file);
-  if(!name||!/^[a-z0-9_-]+\.dds$/i.test(name))throw Error('Missing opaque terrain filename');
-  next=next.replace('"'+prefix+'/'+entry.file+'"','"'+prefix+'/'+name+'"');
- }
- validateBundleTextureSet(next,entries.map(e=>({...e,file:files.get(e.file)})),mapping,prefix);
- return next;
+ return remapTextureSet(text,entries,entries.map(e=>({...e,file:files.get(e.file)})),mapping,prefix,validateBundleTextureSet);
 }
 function repairInstalledTerrain({bundleRoot,mapDir,ymirRoot,useBundleTextures=false,log=()=>{}}){
  bundleRoot=path.resolve(bundleRoot);mapDir=path.resolve(mapDir);ymirRoot=path.resolve(ymirRoot);
@@ -38,14 +31,18 @@ function repairInstalledTerrain({bundleRoot,mapDir,ymirRoot,useBundleTextures=fa
  if(matches.length!==1)throw Error('Expected exactly one native TextureSet in Setting.txt');
  const currentName=matches[0][3],currentText=read(path.join(setsDir,currentName)).toString('utf8');
  const mapping=JSON.parse(read(path.join(bundleRoot,'texture-map.json')).toString('utf8'));
+ const reportPath=path.join(mapDir,'wow-import.json');
+ const imported=fs.existsSync(reportPath)?JSON.parse(read(reportPath).toString('utf8')):null;
+ const installed=installedEntries(manifest,mapping,imported);
+ const byID=new Map(installed.map(e=>[e.sourceFileDataID,e.file]));
  const files=new Map(),outputs=[];
  for(const entry of manifest.dds){
   const original=read(path.join(bundleRoot,'dds',entry.file));
   if(hash(original)!==entry.sha256)throw Error('Bundle DDS hash mismatch: '+entry.file);
   const bytes=opaqueBC3(original),name='terrain_opaque_'+entry.sourceFileDataID+'_'+hash(bytes)+'.dds';
-  files.set(entry.file,name);outputs.push({name,bytes,original:entry.file,sha:entry.sha256});
+  const actual=byID.get(entry.sourceFileDataID);files.set(actual,name);outputs.push({name,bytes,original:actual,sourceName:entry.file,sha:entry.sha256});
  }
- const repairedEntries=manifest.dds.map(e=>({...e,file:files.get(e.file)}));
+ const repairedEntries=installed.map(e=>({...e,file:files.get(e.file)}));
  // Idempotence: if the active set already references exactly these opaque files,
  // verify them instead of generating another set or editing the map.
  let already=false;
@@ -54,14 +51,14 @@ function repairInstalledTerrain({bundleRoot,mapDir,ymirRoot,useBundleTextures=fa
   for(const item of outputs)if(!read(path.join(ddsDir,item.name)).equals(item.bytes))throw Error('Repaired DDS conflict: '+item.name);
   log('Terrain already opaque: '+currentName);return {already:true,textureCount:outputs.length};
  }
- const nextText=replaceTerrainPaths(currentText,manifest.dds,mapping,prefix,files);
+ const nextText=replaceTerrainPaths(currentText,installed,mapping,prefix,files);
  // Default: do not switch away from edited installed textures without consent.
  // Explicit recovery uses verified bundle bytes in separately named files.
  // Never write to the original installed DDS, even if it is shared by models.
  for(const item of outputs){
   const installed=read(path.join(ddsDir,item.original));
   if(hash(installed)===item.sha)continue;
-  if(!useBundleTextures)throw Error('Installed terrain DDS differs from bundle: '+item.original+'; use --use-bundle-textures to switch this map to separate verified opaque DDS');
+  if(item.original!==item.sourceName||!useBundleTextures)throw Error('Installed terrain DDS differs from bundle: '+item.original+'; use --use-bundle-textures only for edited legacy base names');
   log('Keeping changed installed DDS untouched: '+item.original+'; this map will reference a separate bundle-derived DDS');
  }
  const nextName='terrain_opaque_'+hash(nextText)+'.txt',nextSetting=setting.replace(matches[0][0],matches[0][1]+'textureset\\'+nextName+matches[0][4]);

@@ -3,6 +3,7 @@ const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypt
 const {readBundle,validateBundleTextureSet,chunks,parseRoot,parseTextures,makeGrid,nativeTiles}=require('../src/js/3D/exporters/Metin2MapConvert');
 const {encodeSectorSplats}=require('../src/js/3D/exporters/Metin2TerrainLayers');
 const {opaqueBC3}=require('../src/js/3D/exporters/Metin2TerrainOpacity');
+const {installedEntries}=require('../src/js/3D/exporters/Metin2TerrainDDSMapping');
 const {inspectDDS}=require('../src/js/3D/exporters/Metin2DDSValidation');
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const pixels=258*258;
@@ -47,17 +48,18 @@ function install(bundleDir,mapDir,ymirDir,log=console.log){
  const prefix=manifest.texturePrefix,rel=prefix.replace(/^d:\/ymir work\//i,'');
  if(rel===prefix||rel.split('/').some(s=>!s||s==='.'||s==='..'))throw Error('Invalid texture prefix');
  const ddsDir=path.join(ymir,...rel.split('/'));plain(ddsDir);
+ const installed=installedEntries(manifest,mapping,imported),byID=new Map(installed.map(e=>[e.sourceFileDataID,e.file]));
  const variants=manifest.dds.map(entry=>{
   const original=read(path.join(root,'dds',entry.file)),opaque=opaqueBC3(original);
-  return {entry,original,opaque,repaired:'terrain_opaque_'+entry.sourceFileDataID+'_'+hash(opaque)+'.dds'};
+  return {entry,original,opaque,installed:byID.get(entry.sourceFileDataID),repaired:'terrain_opaque_'+entry.sourceFileDataID+'_'+hash(opaque)+'.dds'};
  });
  // Permit the original bundle set or the earlier lossless opacity repair.
  let repaired=false;
- try{validateBundleTextureSet(setText,manifest.dds,mapping,prefix);}
+ try{validateBundleTextureSet(setText,installed,mapping,prefix);}
  catch{validateBundleTextureSet(setText,variants.map(v=>({...v.entry,file:v.repaired})),mapping,prefix);repaired=true;}
  const paths=new Array(variants.length);
  for(const v of variants){
-  const file=repaired?v.repaired:v.entry.file,bytes=read(path.join(ddsDir,file));
+  const file=repaired?v.repaired:v.installed,bytes=read(path.join(ddsDir,file));
   if(!bytes.equals(repaired?v.opaque:v.original))throw Error('Installed terrain DDS differs from bundle: '+file);
   if(!isOpaqueDDS(bytes))throw Error('Terrain DDS is not opaque: '+file+'; run metin2-terrain-opacity.cjs first');
   paths[mapping[v.entry.sourceFileDataID]-1]=prefix+'/'+file;

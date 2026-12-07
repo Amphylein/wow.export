@@ -501,6 +501,7 @@ function readBundle(root){
  }
  return {root,manifest,setName,setFile,setText,files,objectInventory};
 }
+const {planTerrainDDS,installedEntries,remapTextureSet,fixedModelTextures,plainAncestors,readRegular}=require('./Metin2TerrainDDSMapping');
 function installBundleFile(source,dest,created){
  fs.mkdirSync(path.dirname(dest),{recursive:true});
  if(fs.existsSync(dest)){
@@ -562,12 +563,12 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  // Legacy manifests lack the marker; infer incomplete coverage from their counts.
  const sourceBundleIncomplete=!!bundle&&(bundle.manifest.incomplete===true||bundleCoverageIncomplete(bundle.manifest.modelExport,bundle.manifest.objectInventory));
  const uvRefresh=bundle&&!bundle.manifest.textureUVScales?refreshLegacyTextureSet(bundle.setText,all,bundle.manifest.dds,mapping,bundle.manifest.texturePrefix):null;
- const setText=bundle?scaleTextureSet(uvRefresh?.text??bundle.setText,cm):null;
- const setChanged=bundle&&setText!==bundle.setText;
+ let setText=bundle?scaleTextureSet(uvRefresh?.text??bundle.setText,cm):null;
+ let setChanged=bundle&&setText!==bundle.setText;
  const effectiveUVScales=bundle?Object.fromEntries(Object.entries(uvRefresh?.scales??bundle.manifest.textureUVScales).map(([id,v])=>[id,v*96/cm])):undefined;
  if(bundle)validateBundleTextureSet(setText,bundle.manifest.dds,mapping,bundle.manifest.texturePrefix);
- const revisedName=setChanged?bundle.setName.replace(/\.txt$/i,"_uv_"+require("node:crypto").createHash("sha256").update(setText).digest("hex").slice(0,12)+".txt"):bundle?.setName;
- const effectiveTextureSet=bundle?"textureset\\"+revisedName:null;
+ let revisedName=setChanged?bundle.setName.replace(/\.txt$/i,"_uv_"+require("node:crypto").createHash("sha256").update(setText).digest("hex").slice(0,12)+".txt"):bundle?.setName;
+ let effectiveTextureSet=bundle?"textureset\\"+revisedName:null;
  if(inspect){
  const ids=readTextures?[...new Set(all.flatMap(c=>c.layers.map(l=>l.id)))].sort((a,b)=>a-b):[];
  const result={source:files,mapSize:[g.countX,g.countY],cmPerWowUnit:cm,capabilities,authoringOnly,incomplete:sourceBundleIncomplete,sourceExtentCm:g.extentCm,paddingCm:[g.countX*25600-g.extentCm[0],g.countY*25600-g.extentCm[1]],sourceMinHeight:g.minH,sourceMaxHeight:g.maxH,holesFilled:g.holes,textureFileDataIDs:ids,liquidSummary,...(bundle?{texturePrefix:bundle.manifest.texturePrefix,textureUVScales:effectiveUVScales,textureUVConflicts:uvRefresh?.conflicts||bundle.manifest.textureUVConflicts||[],legacyUVRefresh:!!uvRefresh?.changed,objectInventory:bundle.manifest.objectInventory||null,modelExport:bundle.manifest.modelExport||null}:{})};
@@ -595,6 +596,22 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  if(source)for(let y=0;y<g.countY;y++)for(let x=0;x<g.countX;x++){
  const dir=path.join(source,sector(x,y));
  for(const [name,n] of [["height.raw",131*131*2],["tile.raw",258*258]])if(fs.statSync(path.join(dir,name)).size!==n)throw Error("wrong template file size: "+dir+"/"+name);
+ }
+ let terrainInstall=null,ddsDir=null,setsDir=null;
+ if(bundle){
+  ddsDir=path.resolve(options["--dds-dir"]||bundle.manifest.texturePrefix);setsDir=path.resolve(options["--textureset-dir"]);
+  const norm=p=>process.platform==='win32'?p.toLowerCase():p,within=(p,r)=>norm(p)===norm(r)||norm(p).startsWith(norm(r)+path.sep);
+  for(const dir of [ddsDir,setsDir])if(within(dir,output)||(source&&within(dir,source))||within(dir,bundle.root))throw Error("asset directories must be outside template/output map and original bundle");
+  if(within(output,bundle.root))throw Error("output must be outside original bundle");
+  plainAncestors(ddsDir);plainAncestors(setsDir);
+  terrainInstall=planTerrainDDS(bundle,ddsDir,mapping,withModels?fixedModelTextures(bundle):new Map());
+  const remapped=installedEntries(bundle.manifest,mapping,{installedTerrainDDS:terrainInstall});
+  const aliased=terrainInstall.entries.some(e=>e.sourceFile!==e.installedFile);
+  if(aliased){
+   setText=remapTextureSet(setText,bundle.manifest.dds,remapped,mapping,bundle.manifest.texturePrefix,validateBundleTextureSet);
+   setChanged=true;revisedName='terrain_'+require('node:crypto').createHash('sha256').update(setText).digest('hex')+'.txt';
+   effectiveTextureSet="textureset\\"+revisedName;
+  }
  }
  const parent=path.dirname(output);fs.mkdirSync(parent,{recursive:true});
  const stage=fs.mkdtempSync(path.join(parent,".wow-map-stage-")),createdAssets=[];
@@ -627,9 +644,14 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  fs.writeFileSync(path.join(stage,"wow-object-positions.json"),JSON.stringify(plan,null,2));
  }
  if(bundle){
- const ddsDir=path.resolve(options["--dds-dir"]||bundle.manifest.texturePrefix),setsDir=path.resolve(options["--textureset-dir"]);
- for(const dir of [ddsDir,setsDir])if(dir===output||dir.startsWith(output+path.sep)||(source&&(dir===source||dir.startsWith(source+path.sep))))throw Error("asset directories must be outside template/output map");
- for(const file of bundle.files)installBundleFile(file.source,path.join(ddsDir,file.name),createdAssets);
+ plainAncestors(ddsDir);plainAncestors(setsDir);
+ for(const entry of terrainInstall.entries){
+  const source=path.join(bundle.root,'dds',entry.sourceFile),dest=path.join(ddsDir,entry.installedFile);
+  const bytes=readRegular(source);if(!bytes||require('node:crypto').createHash('sha256').update(bytes).digest('hex')!==entry.sha256)throw Error('Bundle DDS changed during import: '+entry.sourceFile);
+  installBundleFile(source,dest,createdAssets);
+  const installed=readRegular(dest);if(!installed||!installed.equals(bytes))throw Error('Terrain DDS changed during import: '+dest);
+  if(entry.sourceFile!==entry.installedFile)log('Preserved existing terrain DDS; new map references '+entry.installedFile);
+ }
  if(setChanged){
  const file=path.join(stage,".revised-textureset.txt");fs.writeFileSync(file,setText,{flag:"wx"});
  installBundleFile(file,path.join(setsDir,revisedName),createdAssets);fs.unlinkSync(file);
@@ -642,7 +664,7 @@ function runConverter(inputArgs,log=()=>{},progress=()=>{}){
  }
  incomplete=withModels&&(sourceBundleIncomplete||objectImport.skipped>0||bundle.manifest.modelExport.failed>0);
  // Persist final verified outcome before publication, not just the transient UI return.
- fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({...importReport,coverageStatusVersion:1,incomplete,sourceBundleIncomplete,objectImportRequested:withModels,...(objectImport?{objectCoverage:{placed:objectImport.placed,skipped:objectImport.skipped,converted:bundle.manifest.modelExport.converted,failed:bundle.manifest.modelExport.failed}}:{})},null,2));
+ fs.writeFileSync(path.join(stage,"wow-import.json"),JSON.stringify({...importReport,...(terrainInstall?{installedTerrainDDS:terrainInstall}:{}),coverageStatusVersion:1,incomplete,sourceBundleIncomplete,objectImportRequested:withModels,...(objectImport?{objectCoverage:{placed:objectImport.placed,skipped:objectImport.skipped,converted:bundle.manifest.modelExport.converted,failed:bundle.manifest.modelExport.failed}}:{})},null,2));
  if(fs.existsSync(output))throw Error("output already exists");
  fs.renameSync(stage,output);
  }catch(e){for(const dest of createdAssets.reverse())try{fs.unlinkSync(dest);}catch{}fs.rmSync(stage,{recursive:true,force:true});throw e;}

@@ -263,3 +263,72 @@ test('large terrain-only publication has authoring-only report even without mode
   assert.equal(fs.existsSync(path.join(out,'collision-bindings.json')),false);
  }finally{fs.rmSync(root,{recursive:true,force:true});}
 });
+
+test('terrain DDS aliases preserve old bytes, deterministic TextureSet, opacity and splats',()=>{
+ const {repairInstalledTerrain}=require('../src/js/3D/exporters/Metin2TerrainOpacity');
+ const {install}=require('../tools/metin2-install-terrain-splats.cjs');
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-dds-alias-'));
+ try{
+  const f=fixture(root),args=['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir];
+  fs.mkdirSync(f.ddsDir,{recursive:true});const old=path.join(f.ddsDir,'grass_7.dds'),source=fs.readFileSync(path.join(f.bundle,'dds','grass_7.dds')),edited=Buffer.from(source);edited[136]=123;fs.writeFileSync(old,edited);
+  const out=path.join(f.ymir,'alias_map'),out2=path.join(f.ymir,'alias_map2'),alias='terrain_7_'+hash(source)+'.dds';
+  runConverter([...args,'--out',out]);runConverter([...args,'--out',out2]);
+  const report=JSON.parse(fs.readFileSync(path.join(out,'wow-import.json'),'utf8')),report2=JSON.parse(fs.readFileSync(path.join(out2,'wow-import.json'),'utf8'));
+  assert.equal(report.installedTerrainDDS.version,1);assert.equal(report.installedTerrainDDS.entries[0].installedFile,alias);
+  assert.deepEqual(report.installedTerrainDDS,report2.installedTerrainDDS);assert.equal(report.textureSet,report2.textureSet);
+  assert.match(report.textureSet,/terrain_[a-f0-9]{64}\.txt$/);
+  assert.ok(fs.readFileSync(path.join(f.ymir,...report.textureSet.split('\\')),'utf8').includes('/'+alias+'"'));
+  assert.deepEqual(fs.readFileSync(old),edited);assert.deepEqual(fs.readFileSync(path.join(f.ddsDir,alias)),source);
+  assert.equal(fs.readFileSync(path.join(f.bundle,'textureset','old.txt'),'utf8'),f.oldSet);
+  assert.throws(()=>install(f.bundle,out,f.ymir,()=>{}),/not opaque/);
+  repairInstalledTerrain({bundleRoot:f.bundle,mapDir:out,ymirRoot:f.ymir});
+  assert.deepEqual(install(f.bundle,out,f.ymir,()=>{}),{installed:4,sectors:4});
+  assert.deepEqual(fs.readFileSync(old),edited);
+  fs.writeFileSync(path.join(f.ddsDir,alias),edited);
+  assert.throws(()=>runConverter([...args,'--out',path.join(f.ymir,'tampered_alias')]),/Content-addressed terrain DDS conflict/);
+  assert.throws(()=>repairInstalledTerrain({bundleRoot:f.bundle,mapDir:out2,ymirRoot:f.ymir,useBundleTextures:true}),/differs from bundle/);
+  assert.equal(fs.existsSync(path.join(f.ymir,'tampered_alias')),false);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('terrain alias rollback never weakens model fixed-binding rejection',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-dds-alias-model-'));
+ try{
+  const f=fixture(root),args=['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir];
+  fs.mkdirSync(f.ddsDir,{recursive:true});const terrain=path.join(f.ddsDir,'grass_7.dds'),model=path.join(f.ddsDir,'tree_17.dds');
+  fs.writeFileSync(terrain,'old terrain');fs.writeFileSync(model,'old model');
+  const out=path.join(f.ymir,'model_conflict');
+  assert.throws(()=>runConverter([...args,'--ymir-root',f.ymir,'--property-dir',f.property,'--out',out]),/asset already exists with different contents/);
+  assert.equal(fs.existsSync(out),false);assert.deepEqual(fs.readdirSync(f.ddsDir).sort(),['grass_7.dds','tree_17.dds']);
+  assert.equal(fs.readFileSync(terrain,'utf8'),'old terrain');assert.equal(fs.readFileSync(model,'utf8'),'old model');
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+
+test('terrain DDS alias reserves fixed GR2 material paths and preserves variable-scale UVs',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-dds-alias-reserve-'));
+ try{
+  const f=fixture(root),args=['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir],manifestPath=path.join(f.bundle,'terrain-bundle.json'),manifest=JSON.parse(fs.readFileSync(manifestPath));
+  const source=path.join(f.bundle,'dds','grass_7.dds'),bytes=fs.readFileSync(source);bytes[136]=123;const name='tree_17.dds',newSource=path.join(f.bundle,'dds',name);
+  fs.renameSync(source,newSource);fs.writeFileSync(newSource,bytes);
+  manifest.dds[0].file=name;manifest.dds[0].sha256=hash(bytes);fs.writeFileSync(manifestPath,JSON.stringify(manifest));
+  fs.writeFileSync(path.join(f.bundle,'textureset','old.txt'),f.oldSet.replace('grass_7.dds',name));
+  const out=path.join(f.ymir,'model_and_terrain'),alias='terrain_7_'+hash(bytes)+'.dds';
+  const map=runConverter([...args,'--ymir-root',f.ymir,'--property-dir',f.property,'--out',out]);
+  assert.equal(map.objectImport.placed,1);assert.deepEqual(fs.readFileSync(path.join(f.ddsDir,alias)),bytes);
+  assert.notDeepEqual(fs.readFileSync(path.join(f.ddsDir,name)),bytes);assert.equal(hash(fs.readFileSync(path.join(f.ddsDir,name))),JSON.parse(fs.readFileSync(path.join(f.bundle,'objects','model-export.json'))).assets[0].dds[0].sha256);
+  const out85=path.join(f.ymir,'alias_85');runConverter([...args,'--world-scale','85','--out',out85]);
+  const report=JSON.parse(fs.readFileSync(path.join(out85,'wow-import.json'),'utf8'));
+  assert.equal(report.cmPerWowUnit,85);assert.equal(report.installedTerrainDDS.entries[0].installedFile,alias);
+  assert.ok(Math.abs(report.textureUVScales[7]-4*96/85)<1e-8);
+  assert.deepEqual(fs.readFileSync(path.join(f.ddsDir,alias)),bytes);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
+test('case-equivalent existing terrain filename is preserved without ambiguous DDS path',()=>{
+ const root=fs.mkdtempSync(path.join(os.tmpdir(),'wow-dds-case-'));
+ try{
+  const f=fixture(root),out=path.join(f.ymir,'case_map'),source=fs.readFileSync(path.join(f.bundle,'dds','grass_7.dds'));fs.mkdirSync(f.ddsDir,{recursive:true});
+  fs.writeFileSync(path.join(f.ddsDir,'GRASS_7.DDS'),source);
+  runConverter(['--bundle',f.bundle,'--textureset-dir',f.sets,'--dds-dir',f.ddsDir,'--out',out]);
+  const report=JSON.parse(fs.readFileSync(path.join(out,'wow-import.json'),'utf8'));assert.equal(report.installedTerrainDDS.entries[0].installedFile,'terrain_7_'+hash(source)+'.dds');
+  assert.deepEqual(fs.readFileSync(path.join(f.ddsDir,'GRASS_7.DDS')),source);assert.equal(fs.readdirSync(f.ddsDir).length,2);
+ }finally{fs.rmSync(root,{recursive:true,force:true});}
+});
