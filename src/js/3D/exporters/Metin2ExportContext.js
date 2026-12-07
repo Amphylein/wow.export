@@ -8,9 +8,9 @@ const fail=m=>Object.assign(Error('Verified export context: '+m),{code:'RETRY_PR
 const clone=v=>JSON.parse(JSON.stringify(v));
 function freeze(v){if(v&&typeof v==='object'){for(const child of Object.values(v))freeze(child);Object.freeze(v);}return v;}
 const normalizeName=n=>String(n).replace(/\\/g,'/').replace(/\0+$/,'').toLowerCase();
-function createExportContext({config,dependencies,names,readVerifiedSource,wrap,cancel=()=>{}}){
+function createExportContext({config,dependencies=[],names=[],readVerifiedSource,wrap,cancel=()=>{},capture=null}){
  const cfg=freeze(clone(config)),allowed=new Set(dependencies.map(d=>d.id)),idNames=new Map(),nameIDs=new Map();
- if(!Array.isArray(names)||typeof readVerifiedSource!=='function'||typeof wrap!=='function')throw fail('missing name/reader evidence');
+ if(!Array.isArray(names)||typeof readVerifiedSource!=='function'||typeof wrap!=='function'||capture&&(typeof capture.byID!=='function'||typeof capture.byName!=='function'))throw fail('missing name/reader evidence');
  for(const item of names){
   if(!Number.isSafeInteger(item?.id)||item.id<=0||idNames.has(item.id)||!(item.name===null||typeof item.name==='string'&&item.name.trim()))throw fail('invalid or duplicate approved name');
   idNames.set(item.id,item.name??undefined);
@@ -19,11 +19,11 @@ function createExportContext({config,dependencies,names,readVerifiedSource,wrap,
  for(const id of allowed)if(!idNames.has(id))throw fail('missing approved name decision for '+id);
  let violation=null;
  const guard=fn=>{try{return fn();}catch(e){violation=e;throw e;}};
- const getByID=id=>guard(()=>{if(!allowed.has(id)||!idNames.has(id))throw fail('unapproved name lookup '+id);return idNames.get(id);});
- const getByFilename=name=>guard(()=>{const id=nameIDs.get(normalizeName(name));if(!allowed.has(id))throw fail('unapproved named read '+name);return id;});
- const getFile=async id=>{try{cancel();if(!allowed.has(id))throw fail('unapproved dependency '+id);const b=await readVerifiedSource(id);cancel();return wrap(Buffer.from(b));}catch(e){violation=e;throw e;}};
+ const getByID=id=>guard(()=>{if(capture)return capture.byID(id);if(!allowed.has(id)||!idNames.has(id))throw fail('unapproved name lookup '+id);return idNames.get(id);});
+ const getByFilename=name=>guard(()=>{if(capture)return capture.byName(normalizeName(name));const id=nameIDs.get(normalizeName(name));if(!allowed.has(id))throw fail('unapproved named read '+name);return id;});
+ const getFile=async(id,role='unspecified')=>{try{cancel();if(!capture&&!allowed.has(id))throw fail('unapproved dependency '+id);const b=await readVerifiedSource(id,role);cancel();return wrap(Buffer.from(b));}catch(e){violation=e;throw e;}};
  const namesView=Object.freeze({getByID,getByFilename,getByIDOrUnknown:(id,ext)=>getByID(id)??('unknown/'+id+ext),formatUnknownFile:(id,ext='')=>'unknown/'+id+ext});
- return Object.freeze({config:cfg,names:namesView,casc:Object.freeze({getFile,getFileByName:name=>getFile(getByFilename(name))}),assertVerified(){if(violation)throw violation;cancel();}});
+ return Object.freeze({config:cfg,names:namesView,casc:Object.freeze({getFile,getFileByName:(name,role)=>getFile(getByFilename(name),role)}),diagnostic:capture?.diagnostic,assertVerified(){if(violation)throw violation;cancel();}});
 }
 function identity(casc){
  if(!casc||typeof casc.getBuildKey!=='function'||typeof casc.getBuildName!=='function')throw fail('no active pinned CASC source');
@@ -75,4 +75,4 @@ function createHostRetryRunner(runRetry=retryTerrainBundle){
  };
 }
 const retryFromHost=createHostRetryRunner();
-module.exports={createExportContext,verifyHostApproval,retryFromHost,matchSource,createHostRetryRunner};
+module.exports={createExportContext,verifyHostApproval,retryFromHost,matchSource,createHostRetryRunner,identity};

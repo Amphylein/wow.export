@@ -44,10 +44,10 @@ async function regular(file){
  if(!st.isFile()||st.isSymbolicLink()||st.size<=0)fail('not a nonempty regular file: '+file);
  return file;
 }
-async function toolPins(config,identity){
+async function toolPins(config,identity,{includeModels=true}={}){
  if(!plain(identity)||!isCommit(identity.exporterCommit)||typeof identity.metricVersion!=='string'||typeof identity.grannyVersion!=='string')fail('trusted current producer identity required');
- const dir=path.dirname(config.metin2Gr2ConverterPath),genDir=path.dirname(config.metin2GeneratorPath);
- const paths={texconv:config.metin2TexconvPath,gr2:config.metin2Gr2ConverterPath,granny:path.join(dir,'granny2_x64.dll'),generator:config.metin2GeneratorPath,reader:path.join(genDir,process.platform==='win32'?'amphycol-converter.exe':'amphycol-converter')};
+ const paths={texconv:config.metin2TexconvPath};
+ if(includeModels){const dir=path.dirname(config.metin2Gr2ConverterPath),genDir=path.dirname(config.metin2GeneratorPath);Object.assign(paths,{gr2:config.metin2Gr2ConverterPath,granny:path.join(dir,'granny2_x64.dll'),generator:config.metin2GeneratorPath,reader:path.join(genDir,process.platform==='win32'?'amphycol-converter.exe':'amphycol-converter')});}
  const hashes={};for(const [k,file] of Object.entries(paths))hashes[k]=await fileHash(await regular(file));
  return {exporterCommit:identity.exporterCommit,metricVersion:identity.metricVersion,grannyVersion:identity.grannyVersion,files:hashes};
 }
@@ -367,5 +367,5 @@ function createRetryRunner({preflight,readBundle,publishBundle,hashTools=toolPin
 function retryTerrainBundle(options){
  return createRetryRunner({preflight:require('./Metin2NativeAdapters').preflightMapTools,resolveTools:async(config,options)=>(await require('./Metin2NativeAdapters').resolveMapTools(config,options)).config,readBundle:require('./Metin2MapConvert').readBundle,publishBundle:require('./Metin2MapExport').publishCompletedBundle})(options);
 }
-module.exports={retryTerrainBundle,createRetryRunner,profileSha256,snapshot,inspectRetryBundle,approvalRecord};
+module.exports={retryTerrainBundle,createRetryRunner,profileSha256,snapshot,inspectRetryBundle,approvalRecord,canonical,immutableJSON,toolPins,fileHash,verifyAsset};
 if(require.main===module)auditCLI(process.argv.slice(2)).catch(e=>{console.error(e.message);process.exitCode=1;});

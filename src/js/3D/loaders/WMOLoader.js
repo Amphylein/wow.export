@@ -75,9 +75,12 @@ class WMOLoader {
 
 		let data;
 		if (this.groupIDs)
-			data = await casc.getFile(this.groupIDs[index]);
+			data = this.exportContext ? await casc.getFile(this.groupIDs[index],'wmo-group') : await casc.getFile(this.groupIDs[index]);
 		else
-			data = await casc.getFileByName(this.fileName.replace('.wmo', '_' + index.toString().padStart(3, '0') + '.wmo'));
+			{
+				const name=this.fileName.replace('.wmo', '_' + index.toString().padStart(3, '0') + '.wmo');
+				data = this.exportContext ? await casc.getFileByName(name,'wmo-group') : await casc.getFileByName(name);
+			}
 
 		group = this.groups[index] = new WMOLoader(data, undefined, this.renderingOnly, this.exportContext);
 		await group.load();

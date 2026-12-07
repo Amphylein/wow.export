@@ -101,17 +101,23 @@ class CASC {
 	 * @param {number} fileDataID 
 	 */
 	async getFile(fileDataID) {
+		return this.getFileIdentity(fileDataID).encodingKey;
+	}
+
+	// Shared selection rule; provenance uses the exact same root decision.
+	getFileIdentity(fileDataID) {
 		const root = this.rootEntries.get(fileDataID);
 		if (root === undefined)
 			throw new Error('fileDataID does not exist in root: ' + fileDataID);
 
-		let contentKey = null;
+		let contentKey = null, selectedRootType = null;
 		for (const [rootTypeIdx, key] of root.entries()) {
 			const rootType = this.rootTypes[rootTypeIdx];
 
 			// Select the first root entry that has a matching locale and no LowViolence flag set.
 			if ((rootType.localeFlags & this.locale) && ((rootType.contentFlags & ContentFlag.LowViolence) === 0)) {
 				contentKey = key;
+				selectedRootType = rootType;
 				break;
 			}
 		}
@@ -125,7 +131,7 @@ class CASC {
 
 		// This underlying implementation returns the encoding key rather than a
 		// data file, allowing CASCLocal and CASCRemote to implement readers.
-		return encodingKey;
+		return {contentKey,encodingKey,localeFlags:selectedRootType.localeFlags,contentFlags:selectedRootType.contentFlags};
 	}
 
 	/**
